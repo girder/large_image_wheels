@@ -367,12 +367,6 @@ Packages = {
         'git': 'https://github.com/GNOME/librsvg.git',
         're': r'/([0-9]+\.[0-9]+(|\.[0-9]+)(|\.[0-9]+))$',
     },
-    # windows.  libspatialite's trunk calls rtt_tpsnap, which no rttopo
-    # release has; the linux link tolerates the undefined symbol, MSVC's
-    # does not, so the windows build takes rttopo's master at this commit.
-    'librttopo-sha': {
-        'gitsha': 'https://gitlab.com/rttopo/rttopo.git',
-    },
     'librttopo': {
         # 'git': 'https://git.osgeo.org/gitea/rttopo/librttopo.git',
         'git': 'https://gitlab.com/rttopo/rttopo.git',
@@ -473,9 +467,10 @@ Packages = {
         're': r'^Microsoft\.VC\.([0-9]+(\.[0-9]+)+)\.Tools\.HostX64\.TargetX64\.base$',
     },
     'mysql': {
-        'filelist': 'https://dev.mysql.com/downloads/mysql/?tpl=version&os=src',
-        # 're': r'mysql-boost-([0-9]+\.[0-9]+(|\.[0-9]+)).tar.(gz|xz)(&|$)',
-        're': r'mysql-([0-9]+\.[0-9]+(|\.[0-9]+)).tar.(gz|xz)(&|$)',
+        # 'filelist': 'https://dev.mysql.com/downloads/mysql/?tpl=version&os=src',
+        # 're': r'mysql-([0-9]+\.[0-9]+(|\.[0-9]+)).tar.(gz|xz)(&|$)',
+        'git': 'https://github.com/mysql/mysql-server.git',
+        're': r'mysql-([0-9]+\.[0-9]+(|\.[0-9]+|\.[0-9]+\.[0-9]+))$',
     },
     # windows
     'nasm': {
@@ -721,7 +716,9 @@ Packages = {
     },
     # macos jdk
     'zulu8': {
-        'json': 'https://api.azul.com/metadata/v1/zulu/packages/?availability=true&os=macos&arch=aarch64&java_version=8&release_status=ga&latest=true',
+        'json': ('https://api.azul.com/metadata/v1/zulu/packages/'
+                 '?availability=true&os=macos&arch=aarch64&java_version=8'
+                 '&release_status=ga&latest=true'),
         'keys': lambda data: [entry['name'] for entry in data],
         're': r'zulu(.+-ca-jdk[0-9.]+)-macosx_aarch64\.tar\.gz$',
     },

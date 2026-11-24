@@ -6863,10 +6863,21 @@ function Build-Libmemcached {
     $version = $Matches[1]
     # The CSL parser and scanner (their output paths are in the grammar
     # files, relative to the source root).  --wincompat: the scanner uses
-    # io.h instead of unistd.h.
+    # io.h instead of unistd.h.  winflexbison 2.5.26 rejects a %output or
+    # %defines file name with a directory in it (an error even when -o is
+    # given), so the parser's two are moved to the command line.
+    Invoke-Patch $src 'libmemcached_csl_parser' @'
+path = "libmemcached/csl/parser.yy"
+s = open(path, encoding="utf-8").read()
+for line in ('%output "libmemcached/csl/parser.cc"\n', '%defines "libmemcached/csl/parser.h"\n'):
+    assert line in s, "%s: %r not found" % (path, line)
+    s = s.replace(line, "")
+open(path, "w", encoding="utf-8").write(s)
+'@
     Push-Location $src
     try {
         Run-Logged (Join-Path $script:WinFlexBisonDir 'win_bison.exe') @(
+            '-o', 'libmemcached/csl/parser.cc', '--defines=libmemcached/csl/parser.h',
             'libmemcached/csl/parser.yy') 'bison of the libmemcached CSL parser'
         Run-Logged (Join-Path $script:WinFlexBisonDir 'win_flex.exe') @(
             '--wincompat', 'libmemcached/csl/scanner.l') 'flex of the libmemcached CSL scanner'
