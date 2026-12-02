@@ -656,6 +656,50 @@ if failed:
     raise Exception('netCDF-4 HDF5 filters are missing: %s' % '; '.join(failed))
 EOF
 fi
+if $TEST_GDAL; then
+  echo 'Check that gdal can read and write vector formats (GeoJSON, GeoPackage, Shapefile)'
+  python <<EOF
+import json
+from osgeo import gdal, ogr
+gdal.UseExceptions()
+geojson = {'type': 'FeatureCollection', 'features': [
+    {'type': 'Feature', 'properties': {'name': 'a'},
+     'geometry': {'type': 'Point', 'coordinates': [-73.5, 42.5]}},
+    {'type': 'Feature', 'properties': {'name': 'b'},
+     'geometry': {'type': 'Point', 'coordinates': [-72.5, 43.5]}}]}
+with open('vector.geojson', 'w') as fptr:
+    json.dump(geojson, fptr)
+ds = gdal.OpenEx('vector.geojson', gdal.OF_VECTOR)
+layer = ds.GetLayer(0)
+if ds.GetDriver().ShortName != 'GeoJSON' or layer.GetFeatureCount() != 2:
+    raise Exception('gdal did not read the GeoJSON vector file')
+feature = layer.GetNextFeature()
+if feature.GetField('name') != 'a' or feature.GetGeometryRef().GetX() != -73.5:
+    raise Exception('GeoJSON feature read back wrong')
+failed = []
+# Round trip through drivers that need extra libraries (GeoPackage uses
+# sqlite) or that are commonly used (Shapefile).
+for driver, dest in (('GPKG', 'vector.gpkg'), ('ESRI Shapefile', 'vector.shp')):
+    try:
+        out = gdal.VectorTranslate(dest, ds, format=driver)
+        out = None
+        check = gdal.OpenEx(dest, gdal.OF_VECTOR)
+        if check.GetDriver().ShortName != driver:
+            raise Exception('opened with %s' % check.GetDriver().ShortName)
+        chk = check.GetLayer(0)
+        if chk.GetFeatureCount() != 2:
+            raise Exception('feature count %d' % chk.GetFeatureCount())
+        names = sorted(f.GetField('name') for f in chk)
+        if names != ['a', 'b']:
+            raise Exception('fields read back as %r' % names)
+        check = chk = None
+    except Exception as exc:
+        failed.append('%s (%s)' % (driver, exc))
+ds = layer = feature = None
+if failed:
+    raise Exception('vector round trip failed: %s' % '; '.join(failed))
+EOF
+fi
 if $TEST_MAPNIK; then
   echo 'Check that mapnik bundles the HDF5 filter plugins'
   python <<EOF
