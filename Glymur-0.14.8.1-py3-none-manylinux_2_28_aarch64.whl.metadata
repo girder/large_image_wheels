@@ -20,6 +20,7 @@ Classifier: Topic :: Scientific/Engineering
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE.txt
+Requires-Dist: packaging
 Requires-Dist: numpy
 Requires-Dist: lxml
 Requires-Dist: pillow
