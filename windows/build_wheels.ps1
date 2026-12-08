@@ -966,8 +966,9 @@ from pathlib import Path
 
 CHANNEL = 'https://aka.ms/vs/17/release/channel'
 # Packages (Microsoft.VC.<version>.<suffix>) for x64 host and target.  MFC
-# is deliberately not included (nothing in the dependency tree uses it);
-# ATL headers are small and some cmake projects probe for them.
+# is only its runtime DLLs (mfc140u.dll, for running ImageMagick's
+# Configure.exe; nothing is built against MFC); ATL headers are small and
+# some cmake projects probe for them.
 MSVC_PACKAGES = (
     'Tools.HostX64.TargetX64.base',
     'Tools.HostX64.TargetX64.Res.base',
@@ -975,6 +976,7 @@ MSVC_PACKAGES = (
     'CRT.x64.Desktop.base',
     'CRT.x64.Store.base',
     'CRT.Redist.X64.base',
+    'MFC.Redist.X64.base',
     'ATL.Headers.base',
     'ATL.X64.base',
 )
@@ -1425,13 +1427,15 @@ function Ensure-Toolchain {
     # The pin is the manifest's package version (14.44.17.14); the
     # installer records the pins it was given next to the toolset build
     # number it found (14.44.35207), and an install is reused only when its
-    # recorded pins are the current ones.
+    # recorded pins are the current ones (and it has the MFC runtime, which
+    # earlier installs lacked).
     $installed = $false
     if (Test-Path $envJson) {
         $info = Get-Content $envJson -Raw | ConvertFrom-Json
         $installed = ($info.pins.msvc -eq $msvcVersion) -and
             ($info.pins.sdk -eq $sdkVersion) -and
-            (Test-Path (Join-Path $info.env.VCToolsInstallDir 'bin\Hostx64\x64\cl.exe'))
+            (Test-Path (Join-Path $info.env.VCToolsInstallDir 'bin\Hostx64\x64\cl.exe')) -and
+            (Test-Path (Join-Path $msvcDir 'VC\Redist\MSVC\*\x64\Microsoft.VC14*.MFC\mfc140u.dll'))
     }
     if (-not $installed) {
         Log-DnsDiagnostics @('aka.ms') 'before the MSVC manifest request'
@@ -3039,95 +3043,27 @@ function Build-Matio {
 # libtiff, libjpeg and the rest into the wheel next to the ones libvips
 # links.  What the generated projects do is small, though: compile
 # MagickCore/*.c with the coders, MagickWand/*.c and utilities/magick.c
-# with _MAGICKLIB_ and _WIN32_WINNT, a generated magick-baseconfig.h (the
-# Configure release's template with the option block and one
-# MAGICKCORE_<X>_DELEGATE define per delegate filled in) and version.h
-# from m4/version.m4.  The embedded cmake file below does exactly that
-# against this prefix's libraries, resolved through pkg-config, so every
+# with _MAGICKLIB_ and _WIN32_WINNT.  Build-Imagemagick runs Configure.exe
+# for its generated headers and configuration files (not its projects),
+# and the embedded cmake file below compiles the sources against this
+# prefix's libraries, resolved through pkg-config, so every
 # delegate the linux and macos builds link is required here (a missing
 # one is a configure error) and checked on the DLL's import table.  Like
 # the macos build, every coder is compiled into MagickCore (no modules;
 # the linux wheel's dlopened coder modules are never bundled anyway).
-# Q16, HDRI, 32-bit channel masks and OpenMP, as the linux configure
-# defaults (the 64-bit masks of upstream's x64 projects need C++).
 # Delegates the linux image also lacks stay off: lqr, raqm, djvu, gs,
 # gvc, wmf, flif, fpx, uhdr, dps, X11.  No Magick++ (nothing in the
 # wheel consumes the C++ API).
 $script:ImageMagickCMakeLists = @'
 cmake_minimum_required(VERSION 3.16)
 project(ImageMagick C CXX)
-foreach(var IM_BASECONFIG_TEMPLATE IM_CONFIG_XML_DIR IM_RELEASE_DATE IM_GIT_REVISION)
-  if(NOT ${var})
-    message(FATAL_ERROR "pass -D${var}=...")
-  endif()
-endforeach()
 find_package(PkgConfig REQUIRED)
-
-# Delegates: the pkg-config modules of each, and the define the coders
-# test (upstream's .ImageMagick/Config.txt of each dependency names it).
-set(CONFIG_DEFINES "")
-set(DELEGATE_TARGETS "")
-function(delegate name)
-  pkg_check_modules(DEP_${name} REQUIRED IMPORTED_TARGET ${ARGN})
-  set(CONFIG_DEFINES "${CONFIG_DEFINES}#define MAGICKCORE_${name}_DELEGATE 1\n" PARENT_SCOPE)
-  set(DELEGATE_TARGETS ${DELEGATE_TARGETS} PkgConfig::DEP_${name} PARENT_SCOPE)
-endfunction()
-delegate(ZLIB zlib)
-delegate(BZLIB bzip2)
-delegate(LZMA liblzma)
-delegate(ZSTD libzstd)
-delegate(ZIP libzip)
-delegate(PNG libpng)
-delegate(JPEG libjpeg)
-delegate(TIFF libtiff-4)
-delegate(WEBP libwebp)
-delegate(WEBPMUX libwebpmux libwebpdemux)
-delegate(LIBOPENJP2 libopenjp2)
-delegate(JXL libjxl libjxl_threads)
-delegate(HEIC libheif)
-delegate(RAW_R libraw_r)
-delegate(OPENEXR OpenEXR)
-delegate(FFTW fftw3)
-delegate(LCMS lcms2)
-delegate(XML libxml-2.0)
-delegate(FREETYPE freetype2)
-delegate(FONTCONFIG fontconfig)
-delegate(CAIRO cairo)
-delegate(PANGOCAIRO pangocairo)
-delegate(RSVG librsvg-2.0)
+pkg_check_modules(DELEGATES REQUIRED IMPORTED_TARGET ${IM_PKG_MODULES})
 # jbigkit has no .pc file (a static library in the prefix).
 find_library(JBIG_LIBRARY NAMES libjbig jbig REQUIRED)
 find_path(JBIG_INCLUDE_DIR jbig.h REQUIRED)
-string(APPEND CONFIG_DEFINES "#define MAGICKCORE_JBIG_DELEGATE 1\n")
-# What the delegate probes of configure.ac would add for these versions.
-string(APPEND CONFIG_DEFINES "#define MAGICKCORE_HAVE_LCMS2_H 1\n")
-foreach(def JPEG_ENABLE_LOSSLESS JPEG12_READ_SCANLINES JPEG12_WRITE_SCANLINES
-            JPEG16_READ_SCANLINES JPEG16_WRITE_SCANLINES)
-  string(APPEND CONFIG_DEFINES "#define MAGICKCORE_HAVE_${def} 1\n")
-endforeach()
 
-# magick-baseconfig.h: the Configure release's Windows template, its
-# $$CONFIG$$ marker replaced by the option block Configure.exe writes
-# (MagickBaseConfig.cpp) with the linux configure's defaults.
-file(READ ${IM_BASECONFIG_TEMPLATE} TEMPLATE)
-set(CONFIG "#undef MAGICKCORE_INSTALLED_SUPPORT
-#define MAGICKCORE_QUANTUM_DEPTH 16
-#define MAGICKCORE_CHANNEL_MASK_DEPTH 32
-#define MAGICKCORE_HDRI_ENABLE 1
-#undef MAGICKCORE_HAVE_CL_CL_H
-#define MAGICKCORE_DPC_SUPPORT
-#define MAGICKCORE_EXCLUDE_DEPRECATED
-#define MAGICKCORE_ZERO_CONFIGURATION_SUPPORT 0
-${CONFIG_DEFINES}")
-string(FIND "${TEMPLATE}" "$$CONFIG$$" marker)
-if(marker EQUAL -1)
-  message(FATAL_ERROR "no $$CONFIG$$ marker in ${IM_BASECONFIG_TEMPLATE}")
-endif()
-string(REPLACE "$$CONFIG$$" "${CONFIG}" BASECONFIG "${TEMPLATE}")
-file(WRITE ${CMAKE_SOURCE_DIR}/MagickCore/magick-baseconfig.h "${BASECONFIG}")
-
-# version.h from version.h.in, with the values configure.ac derives from
-# m4/version.m4.
+# The version, for the .pc files.
 file(READ ${CMAKE_SOURCE_DIR}/m4/version.m4 VERSION_M4)
 function(m4value key out)
   string(REGEX MATCH "m4_define\\(\\[magick${key}\\], \\[([0-9a-zA-Z.]+)\\]" _m "${VERSION_M4}")
@@ -3139,31 +3075,7 @@ endfunction()
 m4value(_major_version MAJOR)
 m4value(_minor_version MINOR)
 m4value(_micro_version MICRO)
-m4value(_patchlevel_version PATCHLEVEL)
-m4value(_lib_version PACKAGE_LIB_VERSION)
-m4value(_library_current LIB_CURRENT)
-m4value(_library_revision LIB_REVISION)
-m4value(_library_age LIB_AGE)
-m4value(pp_library_current PP_CURRENT)
-m4value(pp_library_revision PP_REVISION)
-m4value(pp_library_age PP_AGE)
-set(PACKAGE_NAME "ImageMagick")
 set(PACKAGE_BASE_VERSION "${MAJOR}.${MINOR}.${MICRO}")
-set(MAGICK_LIB_VERSION_TEXT "${PACKAGE_BASE_VERSION}")
-set(MAGICK_LIB_VERSION_NUMBER "${LIB_CURRENT},${LIB_AGE},${LIB_REVISION}")
-set(PACKAGE_VERSION_ADDENDUM "-${PATCHLEVEL}")
-set(MAGICK_LIBRARY_CURRENT "${LIB_CURRENT}")
-math(EXPR MAGICK_LIBRARY_CURRENT_MIN "${LIB_CURRENT} - ${LIB_AGE}")
-set(MAGICK_TARGET_CPU "x86_64")
-set(MAGICKPP_LIB_VERSION_TEXT "${PACKAGE_BASE_VERSION}")
-set(MAGICKPP_LIBRARY_VERSION_INFO "${PP_CURRENT}:${PP_REVISION}:${PP_AGE}")
-set(MAGICKPP_LIBRARY_CURRENT "${PP_CURRENT}")
-math(EXPR MAGICKPP_LIBRARY_CURRENT_MIN "${PP_CURRENT} - ${PP_AGE}")
-set(MAGICK_GIT_REVISION "${IM_GIT_REVISION}")
-set(PACKAGE_RELEASE_DATE "${IM_RELEASE_DATE}")
-set(DOCUMENTATION_PATH "unavailable")
-configure_file(${CMAKE_SOURCE_DIR}/MagickCore/version.h.in
-               ${CMAKE_SOURCE_DIR}/MagickCore/version.h @ONLY)
 
 set(ABI "Q16HDRI")
 set(LIBNAME_CORE "MagickCore-${MAJOR}.${ABI}")
@@ -3172,6 +3084,9 @@ file(GLOB CORE_SRC ${CMAKE_SOURCE_DIR}/MagickCore/*.c)
 file(GLOB CODER_SRC ${CMAKE_SOURCE_DIR}/coders/*.c)
 # The X11 and WMF coders, as upstream's coders/Config.txt excludes them.
 list(FILTER CODER_SRC EXCLUDE REGEX "/(wmf|x|xwd)\\.c$")
+# Without modules, the filters are part of MagickCore (as in
+# MagickCore/Makefile.am; 7.1.2-37's static.c calls analyzeImage).
+file(GLOB FILTER_SRC ${CMAKE_SOURCE_DIR}/filters/*.c)
 file(GLOB WAND_SRC ${CMAKE_SOURCE_DIR}/MagickWand/*.c)
 
 # As upstream's projects compile under MSVC: every .c as C++20 (the
@@ -3180,12 +3095,12 @@ file(GLOB WAND_SRC ${CMAKE_SOURCE_DIR}/MagickWand/*.c)
 set(IM_OPTIONS /TP /std:c++20 /EHsc /openmp /W1)
 set(IM_DEFINES _WIN32_WINNT=_WIN32_WINNT_WIN10 _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
 
-add_library(MagickCore SHARED ${CORE_SRC} ${CODER_SRC})
+add_library(MagickCore SHARED ${CORE_SRC} ${CODER_SRC} ${FILTER_SRC})
 set_target_properties(MagickCore PROPERTIES OUTPUT_NAME ${LIBNAME_CORE})
 target_include_directories(MagickCore PUBLIC ${CMAKE_SOURCE_DIR} PRIVATE ${JBIG_INCLUDE_DIR})
 target_compile_definitions(MagickCore PRIVATE _MAGICKLIB_ ${IM_DEFINES})
 target_compile_options(MagickCore PRIVATE ${IM_OPTIONS})
-target_link_libraries(MagickCore PRIVATE ${DELEGATE_TARGETS} ${JBIG_LIBRARY}
+target_link_libraries(MagickCore PRIVATE PkgConfig::DELEGATES ${JBIG_LIBRARY}
   ws2_32 user32 gdi32 advapi32 shell32 ole32 oleaut32 urlmon bcrypt winmm)
 
 add_library(MagickWand SHARED ${WAND_SRC})
@@ -3237,61 +3152,27 @@ write_pc(ImageMagick ${LIBNAME_CORE} "ImageMagick - convert, edit, and compose i
 write_pc(ImageMagick-${MAJOR}.${ABI} ${LIBNAME_CORE} "ImageMagick - convert, edit, and compose images" "")
 write_pc(MagickWand ${LIBNAME_WAND} "MagickWand - C API for ImageMagick" "MagickCore")
 write_pc(MagickWand-${MAJOR}.${ABI} ${LIBNAME_WAND} "MagickWand - C API for ImageMagick" "MagickCore")
-
-# The configuration files, into one directory (etc/ImageMagick-<major>), as
-# upstream's Configure puts them beside the Windows binaries
-# (XmlConfigFiles.cpp, VersionInfo.cpp, ConfigureApp.cpp): policy.xml is
-# config/policy-open.xml (the default there and of the linux configure);
-# colors, english, locale, log, mime and thresholds are config/'s as they
-# are; delegates.xml, type.xml and type-ghostscript.xml are the Configure
-# release's Configs/xml (MagickCore fills in their @PSDelegate@ and
-# @ghostscript_font_path@ at run time on Windows; the fonts themselves come
-# from the registry); configure.xml is config/configure.xml.in with the
-# values Configure gives it (the path, flag and feature lists empty).  Plus
-# francais.xml and quantization-table.xml, which the linux install has too.
-set(CONFIG_OUT ${CMAKE_BINARY_DIR}/config)
-file(MAKE_DIRECTORY ${CONFIG_OUT})
-configure_file(${CMAKE_SOURCE_DIR}/config/policy-open.xml ${CONFIG_OUT}/policy.xml COPYONLY)
-foreach(name colors english francais locale log mime quantization-table thresholds)
-  configure_file(${CMAKE_SOURCE_DIR}/config/${name}.xml ${CONFIG_OUT}/${name}.xml COPYONLY)
-endforeach()
-foreach(name delegates type type-ghostscript)
-  configure_file(${IM_CONFIG_XML_DIR}/${name}.xml ${CONFIG_OUT}/${name}.xml COPYONLY)
-endforeach()
-set(CC "MSVC ${CMAKE_C_COMPILER_VERSION}")
-set(CXX "MSVC ${CMAKE_CXX_COMPILER_VERSION}")
-set(CHANNEL_MASK_DEPTH 32)
-set(QUANTUM_DEPTH 16)
-set(MAGICK_SECURITY_POLICY open)
-set(MAGICK_TARGET_OS Windows)
-set(PACKAGE_LIB_VERSION_NUMBER "${MAJOR},${MINOR},${MICRO},${PATCHLEVEL}")
-configure_file(${CMAKE_SOURCE_DIR}/config/configure.xml.in ${CONFIG_OUT}/configure.xml @ONLY)
-file(GLOB CONFIG_FILES ${CONFIG_OUT}/*.xml)
-install(FILES ${CONFIG_FILES} DESTINATION etc/ImageMagick-${MAJOR})
 '@
 
 function Build-Imagemagick {
     if (Skip-If-Done 'imagemagick') { return }
     Log '=== imagemagick'
-    $src = Git-Clone 'https://github.com/ImageMagick/ImageMagick.git' "$(V imagemagick)" (Join-Path $LIW_SRC 'ImageMagick')
-    # The base config template comes from the Configure release the source
-    # itself pins (its Windows CI downloads the same one).
+    # Configure.exe works on <root>\ImageMagick from <root>\Configure.
+    $root = Join-Path $LIW_SRC 'ImageMagick-windows'
+    if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+    $src = Git-Clone 'https://github.com/ImageMagick/ImageMagick.git' "$(V imagemagick)" (Join-Path $root 'ImageMagick')
+    # The Configure release the source itself pins (its Windows CI
+    # downloads the same one): its files.zip and the x64 Configure.exe.
     $pinScript = Join-Path $src '.github\build\windows\download-configure.sh'
     $pin = Get-Content $pinScript -Raw
     if ($pin -notmatch 'download_configure "([^"]+)"') {
         Die "imagemagick: no Configure release pin in $pinScript"
     }
     $configureRelease = $Matches[1]
-    $zip = Fetch "https://github.com/ImageMagick/Configure/releases/download/$configureRelease/files.zip" `
-        "ImageMagick-Configure-$configureRelease.zip"
-    $cfg = Join-Path $LIW_SRC 'ImageMagick-Configure'
-    Expand-Zip $zip $cfg
-    $template = Join-Path $cfg 'Configs\MagickCore\magick-baseconfig.h.in'
-    if (-not (Test-Path $template)) { Die "imagemagick: $template is not in the Configure release" }
-    $configXml = Join-Path $cfg 'Configs\xml'
-    if (-not (Test-Path (Join-Path $configXml 'delegates.xml'))) { Die "imagemagick: no delegates.xml in $configXml" }
-    $releaseDate = (& git -C $src log -1 --format=%cd --date=format:%Y-%m-%d).Trim()
-    Assert-Exit 'git log in the ImageMagick checkout'
+    $release = "https://github.com/ImageMagick/Configure/releases/download/$configureRelease"
+    $zip = Fetch "$release/files.zip" "ImageMagick-Configure-$configureRelease.zip"
+    Expand-Zip $zip (Join-Path $root 'Configure')
+    $configureExe = Fetch "$release/Configure.Release.x64.exe" "ImageMagick-Configure-$configureRelease.x64.exe"
     if (-not $script:VcOpenMP -or -not (Test-Path (Join-Path $script:VcOpenMP 'vcomp140.dll'))) {
         Die 'imagemagick: no OpenMP redistributable directory next to the CRT one (vcomp140.dll)'
     }
@@ -3308,12 +3189,59 @@ s = s.replace(old, "#if defined(MAGICKCORE_RAW_R_DELEGATE)\n#if defined(_MSC_VER
               "#undef read\n#undef write\n#undef tell\n#endif\n#include <libraw.h>\n#endif\n")
 open(path, "w").write(s)
 '@
+    # Each delegate's MagickCore define and pkg-config modules (jbigkit
+    # has none; the cmake file finds it directly).
+    $delegates = [ordered]@{
+        ZLIB = 'zlib'; BZLIB = 'bzip2'; LZMA = 'liblzma'; ZSTD = 'libzstd'; ZIP = 'libzip'
+        PNG = 'libpng'; JPEG = 'libjpeg'; TIFF = 'libtiff-4'; WEBP = 'libwebp'
+        WEBPMUX = 'libwebpmux libwebpdemux'; LIBOPENJP2 = 'libopenjp2'; JXL = 'libjxl libjxl_threads'
+        HEIC = 'libheif'; RAW_R = 'libraw_r'; OPENEXR = 'OpenEXR'; FFTW = 'fftw3'; LCMS = 'lcms2'
+        XML = 'libxml-2.0'; FREETYPE = 'freetype2'; FONTCONFIG = 'fontconfig'; CAIRO = 'cairo'
+        PANGOCAIRO = 'pangocairo'; RSVG = 'librsvg-2.0'; JBIG = ''
+    }
+    # Configure.exe appends the headers in Artifacts\config, where each of
+    # upstream's dependency projects writes its delegate define; without
+    # those projects, it and Artifacts\license are missing.  The HAVE_
+    # defines are what configure.ac's probes find for these versions.
+    $defines = @($delegates.Keys | ForEach-Object { "MAGICKCORE_${_}_DELEGATE" }) + @(
+        'MAGICKCORE_HAVE_LCMS2_H', 'MAGICKCORE_HAVE_JPEG_ENABLE_LOSSLESS',
+        'MAGICKCORE_HAVE_JPEG12_READ_SCANLINES', 'MAGICKCORE_HAVE_JPEG12_WRITE_SCANLINES',
+        'MAGICKCORE_HAVE_JPEG16_READ_SCANLINES', 'MAGICKCORE_HAVE_JPEG16_WRITE_SCANLINES')
+    $artifacts = Join-Path $root 'Artifacts'
+    New-Item -ItemType Directory -Force -Path (Join-Path $artifacts 'config'), (Join-Path $artifacts 'license') | Out-Null
+    Write-Embedded (Join-Path $artifacts 'config\large_image_wheels.h') (($defines | ForEach-Object { "#define $_ 1" }) -join "`n")
+    Push-Location (Join-Path $root 'Configure')
+    try {
+        Run-Logged $configureExe @('/noWizard', '/x64', '/dynamic', '/Q16', '/hdri', '/openPolicy') 'Configure.exe'
+    } finally {
+        Pop-Location
+    }
+    # Settings Configure.exe has no flag for: 32-bit channel masks (with
+    # 64, magick-baseconfig.h rejects C compilers, and libvips is C) and
+    # no OpenCL, as on linux and macos.
+    Invoke-Patch $root 'imagemagick_configure' @'
+for path, old, new in [
+    ("ImageMagick/MagickCore/magick-baseconfig.h",
+     "#define MAGICKCORE_CHANNEL_MASK_DEPTH 64\n", "#define MAGICKCORE_CHANNEL_MASK_DEPTH 32\n"),
+    ("ImageMagick/MagickCore/magick-baseconfig.h",
+     "#define MAGICKCORE_HAVE_CL_CL_H\n", "#undef MAGICKCORE_HAVE_CL_CL_H\n"),
+    ("Artifacts/bin/configure.xml",
+     'name="CHANNEL_MASK_DEPTH" value="64"', 'name="CHANNEL_MASK_DEPTH" value="32"'),
+]:
+    s = open(path, encoding="latin-1").read()
+    assert s.count(old) == 1, "%s: %r" % (path, old)
+    open(path, "w", encoding="latin-1").write(s.replace(old, new))
+'@
     Write-Embedded (Join-Path $src 'CMakeLists.txt') $script:ImageMagickCMakeLists
-    Cmake-Build $src @("-DIM_BASECONFIG_TEMPLATE=$($template -replace '\\', '/')",
-        "-DIM_CONFIG_XML_DIR=$($configXml -replace '\\', '/')",
-        "-DIM_RELEASE_DATE=$releaseDate", "-DIM_GIT_REVISION=$(V imagemagick)",
-        "-DPKG_CONFIG_EXECUTABLE=$env:PKG_CONFIG")
+    $modules = ($delegates.Values -join ' ').Split(' ', [StringSplitOptions]::RemoveEmptyEntries) -join ';'
+    Cmake-Build $src @("-DIM_PKG_MODULES=$modules", "-DPKG_CONFIG_EXECUTABLE=$env:PKG_CONFIG")
     $major = V imagemagick @('1')
+    # The configuration files Configure.exe puts beside the binaries, plus
+    # two the linux install has too.
+    $etc = Join-Path $LIW_PREFIX "etc\ImageMagick-$major"
+    New-Item -ItemType Directory -Force -Path $etc | Out-Null
+    Copy-Item -Force -Destination $etc -Path (Join-Path $artifacts 'bin\*.xml'),
+        (Join-Path $src 'config\francais.xml'), (Join-Path $src 'config\quantization-table.xml')
     $core = "MagickCore-$major.Q16HDRI"
     Assert-Files (Join-Path $LIW_PREFIX 'bin') @("$core.dll", "MagickWand-$major.Q16HDRI.dll", 'magick.exe') 'imagemagick'
     Assert-Files (Join-Path $LIW_PREFIX 'lib') @("$core.lib") 'imagemagick'

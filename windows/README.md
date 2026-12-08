@@ -1226,16 +1226,16 @@ Known gaps, in rough order:
   generated `magick-baseconfig.h` and `version.h`.  `Build-Imagemagick`
   does that from an embedded cmake file against this prefix's libraries
   (each delegate a required pkg-config module, so a missing one is a
-  configure error; jbigkit by `find_library`).  The base config is the
-  Configure release's own template (`Configs/MagickCore/
-  magick-baseconfig.h.in` from the release the source pins in
-  `.github/build/windows/download-configure.sh`, so no extra version
-  pin) with its `$$CONFIG$$` marker replaced by the option block
-  Configure.exe writes, using the linux configure's defaults: Q16, HDRI,
-  32-bit channel masks (upstream's x64 projects use 64, which is why
-  they need C++), DPC, deprecated API excluded; `version.h` is
-  `version.h.in` filled from `m4/version.m4` the way configure.ac does
-  it.  OpenMP is on (`/openmp`, as the linux `-fopenmp`), which makes
+  configure error; jbigkit by `find_library`).  The generated headers
+  and configuration files come from running Configure.exe (`/noWizard`,
+  from the release the source pins in
+  `.github/build/windows/download-configure.sh`), which needs the MFC
+  runtime from the toolchain's `MFC.Redist.X64` package.  The delegate
+  defines go in `Artifacts\config` as one header, where upstream's
+  dependency projects write theirs.  Its output is changed to 32-bit
+  channel masks (64 makes `magick-baseconfig.h` reject C compilers, and
+  libvips is C) and no OpenCL, as on linux and macos; it has no flags
+  for either.  OpenMP is on (`/openmp`, as the linux `-fopenmp`), which makes
   MagickCore import `vcomp140.dll` from the redist's OpenMP directory
   (next to the CRT one; delvewheel bundles it, mangled, like
   `msvcp140.dll`).  Two things upstream's forks carry as patches had to
