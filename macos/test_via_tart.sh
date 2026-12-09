@@ -307,7 +307,7 @@ wheel_for_python() { # wheel_for_python <version req> -> wheel file or empty
 }
 
 wheel_version() { # version embedded in the wheel file name
-    basename "$1" | sed -E 's/^(pylibtiff|Glymur|openslide_python|pylibmc|pyvips|GDAL|mapnik|python_javabridge|python_bioformats)-([0-9.]+)-.*/\2/'
+    basename "$1" | sed -E 's/^(pylibtiff|Glymur|openslide_python|pylibmc|pyvips|GDAL|mapnik|python_javabridge|python_bioformats)-([0-9.]+(\.post[0-9]+)?)-.*/\2/'
 }
 
 find_version_dir() {

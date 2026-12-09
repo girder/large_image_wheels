@@ -9,7 +9,7 @@ bzip2 1.0.8
 cairo 1.18.6
 cargo-c 0.10.28
 cmake 4.5.1
-curl 8_23_0
+curl 8_24_0
 cyrus-sasl 2.1.28
 delvewheel 1.13.4
 fftw3 3.3.11
@@ -20,9 +20,9 @@ freetype 2-15-0
 freexl 106b174596
 fyba 2fe3da3dc0442213e7364bed6723f68eb4ec7ad3
 fyba-release 4.1.1
-gdal 3.13.3
-gdal-pypi 3.13.3
-gdal-sha ee6a9aca92e501cda7b59483e6b79fde163a06d4
+gdal 3.13.4
+gdal-pypi 3.13.4
+gdal-sha 8a2f465d48c649607507e242c5c2ba3f64607110
 gdal-source 3.14.0
 giflib 6.1.3
 git-for-windows 2.56.1.windows.2
@@ -40,11 +40,11 @@ jbigkit 2.2
 jpeg-xl 0.13.0
 json-c 0.19-20260627
 jxrlib 2019.10.9
-kealib 2.0.0
+kealib 1.6.1
 krb5 1.22.3
 lapack 3.12.1
 lcms2 2.20
-lerc 4.3.0
+lerc 4.3.1
 libaec 1.1.8
 libaio 0.3.113
 libarchive 3.8.11
@@ -85,8 +85,8 @@ libxml2 2.15.4
 libzip 1.12.1
 llvm 23.1.7
 lz4 1.11.1
-manylinux_2_28_aarch64 ad6bdfde3385d3777b359fa9a6e54a952336271dd0a96f428b62e09c9aaf853b
-manylinux_2_28_x86_64 7b5703aadd717d6713068e4b088f2112377b303ca887904d560361a1d1e753ad
+manylinux_2_28_aarch64 dfe4867a17a887bb249f5a293a001e063c4a2a28b063b1a3a6d72f479cada460
+manylinux_2_28_x86_64 0f9ea13290d1f6b5c77cffbade29e127b0b1905a240afa4d79a18f5276c1a08d
 mapnik-release 4.4.0
 mapnik-sha 23e1cfb79abc09133d65f9f034c89bbb057849c2
 matio 1.6.0

@@ -4299,7 +4299,7 @@ function Get-Mrsid {
 # Windows deviations, all marked: no armadillo; no USER_DEFS (gcc's
 # -Werror set; the MSVC build must not turn warnings into errors); the
 # MrSID SDK is Extensis' win64 build.
-$script:GdalFromRelease = $false
+$script:GdalFromRelease = $true
 
 function Build-Gdal {
     if (Skip-If-Done 'gdal') { return }
@@ -4341,11 +4341,11 @@ import re
 path = "gcore/gdal_version.h.in"
 s = open(path).read()
 assert "define GDAL_VERSION_BUILD    0" in s
-s = s.replace("define GDAL_VERSION_BUILD    0", "define GDAL_VERSION_BUILD    2").replace("dev", ".2dev")
+s = s.replace("define GDAL_VERSION_BUILD    0", "define GDAL_VERSION_BUILD    1").replace("dev", ".1dev")
 open(path, "w").write(s)
 path = "VERSION"
 s = open(path).read()
-s = re.sub(r"([0-9])(\r?\n?)$", r"\1.2\2", s)
+s = re.sub(r"([0-9])(\r?\n?)$", r"\1.1\2", s)
 open(path, "w").write(s)
 path = "swig/python/setup.py.in"
 s = open(path).read()

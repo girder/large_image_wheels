@@ -3176,7 +3176,7 @@ build_gdal() {
     step "gdal (long)"
     cd "$LIW_SRC"
     rm -rf gdal
-    if false; then
+    if true; then
         git clone --depth=1 --single-branch -b v"$(v gdal)" -c advice.detachedHead=false https://github.com/OSGeo/gdal.git || die "git clone failed: gdal"
     else
         git clone --depth=1000 --single-branch -c advice.detachedHead=false https://github.com/OSGeo/gdal.git gdal || die "git clone failed: gdal"
@@ -3185,11 +3185,11 @@ build_gdal() {
     fi
     (
         cd gdal || exit 1
-        # use .2 as a suffix (three spots), like the linux build
-        sed -i '' 's/define GDAL_VERSION_BUILD    0/define GDAL_VERSION_BUILD    2/g' \
+        # use .1 as a suffix (three spots), like the linux build
+        sed -i '' 's/define GDAL_VERSION_BUILD    0/define GDAL_VERSION_BUILD    1/g' \
             gcore/gdal_version.h.in || exit 1
-        sed -i '' 's/dev/.2dev/g' gcore/gdal_version.h.in || exit 1
-        sed -i '' 's/\([0-9]\)$/\1.2/g' VERSION || exit 1
+        sed -i '' 's/dev/.1dev/g' gcore/gdal_version.h.in || exit 1
+        sed -i '' 's/\([0-9]\)$/\1.1/g' VERSION || exit 1
         sed -i '' 's/if library_version_num < gdal_python_version/if False/g' \
             swig/python/setup.py.in || exit 1
     ) || die "gdal source preparation failed"
