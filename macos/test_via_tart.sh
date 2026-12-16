@@ -994,19 +994,21 @@ jvm_dir = javabridge.locate.find_javahome()
 print("jvm dir:", jvm_dir)
 if not jvm_dir or not jvm_dir.endswith(os.path.join("javabridge", "jvm")):
     sys.exit("javabridge did not resolve the bundled jvm tree: " + str(jvm_dir))
-libjvm = os.path.join(jvm_dir, "jre", "lib", "server", "libjvm.dylib")
+# Java 9+ layout: no jre subdirectory; libjvm sits under lib/server.
+libjvm = os.path.join(jvm_dir, "lib", "server", "libjvm.dylib")
 if not os.path.exists(libjvm):
-    sys.exit("the bundled jvm tree has no jre/lib/server/libjvm.dylib")
+    sys.exit("the bundled jvm tree has no lib/server/libjvm.dylib")
 
 # start_vm loads libjvm.dylib from the resolved tree on darwin (the mac
 # extension dlopens it instead of linking it); java.home then proves that
-# the JVM that is actually running IS the bundled one.
+# the JVM that is actually running IS the bundled one (on Java 9+ the
+# JDK root itself is java.home; JDK 8 reported its jre subdirectory).
 javabridge.start_vm(run_headless=True)
 java_home = javabridge.static_call(
     "java/lang/System", "getProperty",
     "(Ljava/lang/String;)Ljava/lang/String;", "java.home")
 print("java.home:", java_home)
-if os.path.realpath(java_home) != os.path.realpath(os.path.join(jvm_dir, "jre")):
+if os.path.realpath(java_home) != os.path.realpath(jvm_dir):
     sys.exit("the running JVM is not the bundled one (java.home mismatch)")
 print("java.version:", javabridge.static_call(
     "java/lang/System", "getProperty",

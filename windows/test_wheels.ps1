@@ -947,6 +947,22 @@ def check_javabridge(package_dir, libs_dir):
     import javabridge.locate
 
     jvm_dir = os.path.join(package_dir, 'jvm')
+    # The JDK's release file names its version; the wheel's version is the
+    # package version with that appended (the build's javabridge_version
+    # patch), so the wheel and the bundled tree are checked against each
+    # other, not against a pinned number.
+    release = {}
+    with open(os.path.join(jvm_dir, 'release'), encoding='utf-8') as fptr:
+        for line in fptr:
+            key, sep, value = line.strip().partition('=')
+            if sep:
+                release[key] = value.strip('"')
+    jdk_version = release.get('JAVA_VERSION', '')
+    import importlib.metadata
+
+    dist = importlib.metadata.version('python-javabridge')
+    report(bool(jdk_version) and dist.endswith('.' + jdk_version),
+           f'bundled JDK {jdk_version} (python-javabridge {dist})')
     home = javabridge.locate.find_javahome()
     report(os.path.normcase(os.path.abspath(home)) == os.path.normcase(jvm_dir),
            f'javabridge resolves the bundled jvm tree: {home}')
@@ -965,13 +981,14 @@ def check_javabridge(package_dir, libs_dir):
             return javabridge.static_call('java/lang/System', 'getProperty',
                                           '(Ljava/lang/String;)Ljava/lang/String;', name)
 
+        # Java 9+ has no jre subtree: java.home is the bundled tree itself.
         java_home = prop('java.home')
-        report(under(java_home, jvm_dir), f'java.home is in the bundled tree: {java_home}')
+        report(os.path.normcase(os.path.abspath(java_home)) == os.path.normcase(jvm_dir) or
+               under(java_home, jvm_dir), f'java.home is the bundled tree: {java_home}')
         version = prop('java.version')
-        report(version.startswith('1.8.'), f'java.version {version} ({prop("java.vm.vendor")})')
+        report(version == jdk_version,
+               f'java.version {version} ({prop("java.vm.vendor")}) matches the release file')
         if bioformats:
-            import importlib.metadata
-
             dist = importlib.metadata.version('python-bioformats')
             jar = javabridge.get_static_field('loci/formats/FormatTools', 'VERSION', 'Ljava/lang/String;')
             report(bool(jar) and ('.' + jar + '.') in dist,
@@ -1001,10 +1018,10 @@ def check_javabridge(package_dir, libs_dir):
     finally:
         javabridge.kill_vm()
     code, out = run_tool('java', ['-version'])
-    report(code == 0 and 'version "1.8.' in out,
+    report(code == 0 and f'version "{jdk_version}"' in out,
            f'bundled java runs as a console script (exit {code}): {out.strip().splitlines()[:1]}')
     code, out = run_path(os.path.join(jvm_dir, 'bin', 'java.exe'), ['-version'], env=scrubbed_env())
-    report(code == 0 and 'version "1.8.' in out,
+    report(code == 0 and f'version "{jdk_version}"' in out,
            f'bundled java runs by path with a bare PATH (exit {code}): {out.strip().splitlines()[:1]}')
 
 
@@ -1169,12 +1186,12 @@ PACKAGES = {
 SITE_PACKAGES_LIBS = {'pylibmc'}
 
 # Directories, relative to the package, whose DLLs the package's binaries
-# may import besides their own directory.  The JRE's DLLs import jvm.dll
-# and each other across jre\bin and jre\bin\server: the java launcher and
+# may import besides their own directory.  The JDK's DLLs import jvm.dll
+# and each other across bin and bin\server: the java launcher and
 # jutil.py both put those directories on the search path before loading
 # the JVM, which then loads its libraries by full path.
 AUDIT_DIRS = {
-    'python_javabridge': [r'jvm\bin', r'jvm\jre\bin', r'jvm\jre\bin\server'],
+    'python_javabridge': [r'jvm\bin', r'jvm\bin\server'],
 }
 
 

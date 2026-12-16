@@ -28,10 +28,7 @@ RUN \
     mesa-libGLU-devel \
     SDL-devel \
     chrpath \
-    # for javabridge \
-    # bioformats is built using java 1.8, so moving to a newer jvm may fail \
-    # as their jar package fails when running jdeps on it from newer versions \
-    java-1.8.0-openjdk-devel \
+    # for javabridge (the JDK itself is downloaded in that step) \
     zip \
     # for glib2 \
     libtool \
@@ -1098,6 +1095,7 @@ RUN \
     --with-program_options \
     --with-url \
     --with-context \
+    --with-charconv \
     cxxflags="-std=c++14 -Wno-parentheses -Wno-deprecated-declarations -Wno-unused-variable -Wno-parentheses -Wno-maybe-uninitialized -Wno-attributes" \
     install && \
     ldconfig && \
@@ -2014,7 +2012,7 @@ RUN \
     # We need numpy present in the default python to build all extensions \
     pip install numpy && \
     # - Specific version \
-    if true; then \
+    if false; then \
     git clone --depth=1 --single-branch -b v`getver.py gdal` -c advice.detachedHead=false https://github.com/OSGeo/gdal.git && \
     true; else \
     # - Master -- also adjust version \
@@ -2191,6 +2189,10 @@ RUN \
     sed -i 's/SQLite::SQLite3/SQLite3::SQLite3/g' plugins/input/sqlite/CMakeLists.txt && \
     sed -i 's/SQLite::SQLite3/SQLite3::SQLite3/g' plugins/input/tiles/CMakeLists.txt && \
     sed -i 's/SQLite::SQLite3/SQLite3::SQLite3/g' utils/pgsql2sqlite/CMakeLists.txt && \
+    sed -i 's/COMPONENTS context)$/COMPONENTS context)\nmapnik_find_package(Boost ${BOOST_MIN_VERSION} REQUIRED COMPONENTS charconv)/' plugins/input/tiles/CMakeLists.txt && \
+    sed -i 's/^    Boost::context$/    Boost::context\n    Boost::charconv/' plugins/input/tiles/CMakeLists.txt && \
+    grep -q 'REQUIRED COMPONENTS charconv' plugins/input/tiles/CMakeLists.txt && \
+    grep -q '^    Boost::charconv$' plugins/input/tiles/CMakeLists.txt && \
     # Keeps the docker smaller \
     rm -rf demo test && mkdir test && mkdir demo && touch test/CMakeLists.txt && touch demo/CMakeLists.txt && \
     mkdir _build && \
@@ -2729,7 +2731,12 @@ RUN \
     echo "`date` pylibmc" >> /build/log.txt
 
 # python-javabridge needs a jvm to work; this bundles the jvm with the python
-# package.
+# package.  The jvm is the latest LTS Azul Zulu JDK (versions.txt zulu; the
+# macos and windows builds bundle the same release): bioformats 9 needs java
+# 11+ and the manylinux_2_28 repos stop at java 21.  The whole JDK is bundled
+# (minus the jmods, sources, demos and man pages), since the wheel's users are
+# not limited to bioformats; it is about 70 MB zipped, under the 100 MB that
+# github pages can serve.
 RUN \
     echo "`date` python-javabridge" >> /build/log.txt && \
     export JOBS=`nproc` && \
@@ -2737,31 +2744,32 @@ RUN \
     cd python-javabridge && \
     patch _javabridge.pyx ../python-javabridge.pyx.patch && \
     sed -i 's/        return env.get_string_utf(result)/        try:\n            return env.get_string_utf(result)\n        except Exception:\n            return env.get_string(result)/g' javabridge/jutil.py && \
-    # The JVM is used headless.  Remove the parts of the JDK that need X11 \
-    # (AWT's X toolkit, the splash screen, and the GUI tools that use them) \
-    # or ALSA (sound), so that auditwheel doesn't bundle those libraries. \
-    # This edits the JDK itself, since it is copied into the wheel again \
-    # after auditwheel runs. \
-    rm -f /usr/lib/jvm/java/bin/appletviewer /usr/lib/jvm/java/bin/policytool /usr/lib/jvm/java/jre/bin/policytool /usr/lib/jvm/java/lib/*/libjawt.so /usr/lib/jvm/java/jre/lib/*/libawt_xawt.so /usr/lib/jvm/java/jre/lib/*/libjawt.so /usr/lib/jvm/java/jre/lib/*/libsplashscreen.so /usr/lib/jvm/java/jre/lib/*/libjsoundalsa.so && \
+    # Fetch the JDK to /usr/lib/jvm/java, which the rest of this step \
+    # treats as the JDK, and drop what the wheel has no use for: the jmods \
+    # (jlink input), the sources, demos, man pages and the class data \
+    # sharing archives (regenerable and large). \
+    if [ "$AUDITWHEEL_ARCH" == "x86_64" ]; then export ZULU_ARCH="x64"; else export ZULU_ARCH="$AUDITWHEEL_ARCH"; fi && \
+    mkdir -p /usr/lib/jvm/java && \
+    curl --retry 5 --silent -L https://cdn.azul.com/zulu/bin/zulu`getver.py zulu`-linux_${ZULU_ARCH}.tar.gz | tar -xz -C /usr/lib/jvm/java --strip-components 1 && \
+    rm -rf /usr/lib/jvm/java/jmods /usr/lib/jvm/java/lib/src.zip /usr/lib/jvm/java/demo /usr/lib/jvm/java/man /usr/lib/jvm/java/lib/server/classes*.jsa && \
+    /usr/lib/jvm/java/bin/java -version && \
+    # The JVM is used headless.  Remove the parts of the runtime that need \
+    # X11 (AWT's X toolkit and the splash screen) or ALSA (sound; libjsound \
+    # links it itself), so that auditwheel doesn't bundle those libraries. \
+    # This edits the runtime itself, since it is copied into the wheel \
+    # again after auditwheel runs. \
+    rm -f /usr/lib/jvm/java/lib/libawt_xawt.so /usr/lib/jvm/java/lib/libjawt.so /usr/lib/jvm/java/lib/libsplashscreen.so /usr/lib/jvm/java/lib/libjsound.so && \
     # Include java libraries \
     mkdir javabridge/jvm && \
-    # remove debug symbols.  We can't safely parellelize this because pack200 \
-    # is thread-dangerous \
-    find /usr/lib/jvm/java/* -name '*.jar' -size +10240c -exec pack200 -G --repack {} \; && \
-    # make jars deterministic \
+    # make jars deterministic (the class library is lib/modules, a jimage, \
+    # not jars; pack200 is gone from the JDK, so there is no repack step) \
     find /usr/lib/jvm/java/* -name '*.jar' -print0 | xargs -n 1 -0 -P ${JOBS} strip-nondeterminism -T "$SOURCE_DATE_EPOCH" -t zip -v && \
     cp -r -L /usr/lib/jvm/java/* javabridge/jvm/. && \
-    find javabridge -name classes.jsa -delete && \
-    # use a placeholder for the jar files to reduce the docker file size; \
-    # they'll be restored later && \
-    find javabridge/jvm -name '*.jar' -exec bash -c "echo placeholder > {}" \; && \
-    if [ -e javabridge/jvm/jre/lib/amd64 ]; then \
-    export ARCH="amd64"; \
-    elif [ -e javabridge/jvm/jre/lib/aarch64 ]; then \
-    export ARCH="aarch64"; \
-    fi && \
+    # use a placeholder for the jar files and the jimage to reduce the \
+    # docker file size; they'll be restored later && \
+    find javabridge/jvm \( -name '*.jar' -o -name modules \) -exec bash -c "echo placeholder > {}" \; && \
     # libsaproc.so is only used for debugging \
-    rm -f javabridge/jvm/jre/lib/"${ARCH}"/libsaproc.so && \
+    rm -f javabridge/jvm/lib/libsaproc.so && \
     sed -i 's/env.exception_describe()/pass/g' javabridge/jutil.py && \
     # allow installing binaries \
     python -c $'# \n\
@@ -2785,7 +2793,7 @@ s = s.replace("""package_data={"javabridge": [""", \n\
 """package_data={"javabridge": [\'jvm/*\', \'jvm/*/*\', \'jvm/*/*/*\', \'jvm/*/*/*/*\', \'jvm/*/*/*/*/*\', """) \n\
 s = re.sub(r"(\'Cython)[^\']*", "\'Cython", s) \n\
 s = re.sub(r"(\'numpy)[^\']*", "\'numpy>=2", s) \n\
-s = re.sub(r\'(version="[^"]*)"\', "\\\\1.1\\"", s) \n\
+s = re.sub(r\'(version="[^"]*)"\', "\\\\1.'`getver.py zulu 2 jdk . 1`$'\\"", s) \n\
 s = s.replace("extra_link_args=extra_link_args", "extra_link_args=extra_link_args,define_macros=[(\\"NPY_TARGET_VERSION\\", \\"NPY_2_0_API_VERSION\\"),]") \n\
 open(path, "w").write(s)' && \
     python -c $'# \n\
@@ -2809,7 +2817,7 @@ import os \n\
 path = "javabridge/jutil.py" \n\
 s = open(path).read() \n\
 s = s.replace("import javabridge._javabridge as _javabridge", \n\
-"""libjvm_path = os.path.join(os.path.dirname(__file__), "jvm", "jre", "lib", \\"""" + os.environ["ARCH"] + """\\" , "server", "libjvm.so") \n\
+"""libjvm_path = os.path.join(os.path.dirname(__file__), "jvm", "lib", "server", "libjvm.so") \n\
 if os.path.exists(libjvm_path): \n\
     import ctypes \n\
     ctypes.CDLL(libjvm_path) \n\
@@ -2825,8 +2833,11 @@ s = s.replace("jdk_dir = os.path.abspath(jdk_dir)", \n\
         jdk_dir = os.path.abspath(jdk_dir)""") \n\
 s = s.replace("arches = (", """arches = ("aarch64", """) \n\
 open(path, "w").write(s)' && \
+    # javabridge's setup.py locates the JDK by running `type -p java` (it \
+    # ignores JAVA_HOME on linux), so the downloaded JDK must be on PATH. \
+    export PATH="/usr/lib/jvm/java/bin:$PATH" && \
     # export library paths so that auditwheel doesn't complain \
-    export LD_LIBRARY_PATH="/usr/lib/jvm/jre/lib/${ARCH}/:/usr/lib/jvm/jre/lib/${ARCH}/jli:/usr/lib/jvm/jre/lib/${ARCH}/client:/usr/lib/jvm/jre/lib/${ARCH}/server:$LD_LIBRARY_PATH" && \
+    export LD_LIBRARY_PATH="/usr/lib/jvm/java/lib:/usr/lib/jvm/java/lib/server:$LD_LIBRARY_PATH" && \
     # Strip libraries before building any wheels \
     # strip --strip-unneeded -p -D /usr/local/lib{,64}/*.{so,a} && \
     find /usr/local \( -name '*.so' -o -name '*.a' \) -exec bash -c "strip -p -D --strip-unneeded {} -o /tmp/striped; if ! cmp {} /tmp/striped; then cp /tmp/striped {}; fi; rm -f /tmp/striped" \; && \
@@ -2835,7 +2846,7 @@ open(path, "w").write(s)' && \
     # auditwheel modifies the java libraries, but some of those have \
     # hard-coded relative paths, which doesn't work.  Replace them with the \
     # unmodified versions.  See https://stackoverflow.com/questions/55904261 \
-    find /io/wheelhouse/ -name 'python_javabridge*many*.whl' -print0 | xargs -n 1 -0 -P ${JOBS} bash -c 'mkdir /tmp/ptmp$(basename ${0}) && pushd /tmp/ptmp$(basename ${0}) && unzip ${0} && mkdir so && cp -f -r -L javabridge/jvm/jre/lib/${ARCH}/*.so so/. && cp -f -r -L /usr/lib/jvm/java/* javabridge/jvm/. && cp -f -r -L so/* javabridge/jvm/jre/lib/${ARCH}/. && rm -rf so && find javabridge/jars -name '\''*.jar'\'' -exec strip-nondeterminism -T "$SOURCE_DATE_EPOCH" -t zip -v {} \; && rm javabridge/jvm/jre/lib/${ARCH}/server/classes.jsa && fix_record.py && zip -r ${0} * && popd && rm -rf /tmp/ptmp$(basename ${0})' && \
+    find /io/wheelhouse/ -name 'python_javabridge*many*.whl' -print0 | xargs -n 1 -0 -P ${JOBS} bash -c 'mkdir /tmp/ptmp$(basename ${0}) && pushd /tmp/ptmp$(basename ${0}) && unzip ${0} && mkdir so && cp -f -r -L javabridge/jvm/lib/*.so so/. && cp -f -r -L /usr/lib/jvm/java/* javabridge/jvm/. && cp -f -r -L so/* javabridge/jvm/lib/. && rm -rf so && find javabridge/jars -name '\''*.jar'\'' -exec strip-nondeterminism -T "$SOURCE_DATE_EPOCH" -t zip -v {} \; && rm -f javabridge/jvm/lib/server/classes*.jsa && fix_record.py && zip -r ${0} * && popd && rm -rf /tmp/ptmp$(basename ${0})' && \
     find /io/wheelhouse/ -name 'python_javabridge*many*.whl' -print0 | xargs -n 1 -0 -P ${JOBS} strip-nondeterminism -T "$SOURCE_DATE_EPOCH" -t zip -v && \
     find /io/wheelhouse/ -name 'python_javabridge*many*.whl' -print0 | xargs -n 1 -0 -P ${JOBS} advzip -k -z && \
     ls -l /io/wheelhouse && \
@@ -2851,17 +2862,16 @@ RUN \
     git clone --depth=1 --single-branch -b v`getver.py python-bioformats` -c advice.detachedHead=false https://github.com/CellProfiler/python-bioformats.git && \
     cd python-bioformats && \
     curl -LJ https://github.com/ome/bioformats/releases/download/v`getver.py bioformats`/bioformats_package.jar -o bioformats/jars/bioformats_package.jar && \
-    # Remove jackson.  ome-common pins it to replace the version minio \
-    # declares, but nothing in the jar uses it (checked with jdeps), and it \
-    # carries a number of CVEs.  The root module-info.class is \
-    # jackson-annotations' module descriptor.  Fail if anything else mentions \
-    # jackson (either as a class reference or a reflection string). \
+    # Bioformats 8 shipped jackson (pinned by ome-common, unused, with a \
+    # number of CVEs) and we removed it; bioformats 9 no longer bundles it. \
+    # Fail if it comes back, as a class, a service, or a reflection string. \
     mkdir /tmp/bfjar && \
     unzip -q bioformats/jars/bioformats_package.jar '*.class' 'META-INF/services/*' -d /tmp/bfjar && \
-    rm -rf /tmp/bfjar/com/fasterxml /tmp/bfjar/module-info.class /tmp/bfjar/META-INF/services/com.fasterxml.jackson.core.* && \
     ! grep -rlaE 'com[./]fasterxml[./]jackson' /tmp/bfjar && \
     rm -rf /tmp/bfjar && \
-    zip -d bioformats/jars/bioformats_package.jar 'com/fasterxml/*' 'META-INF/maven/com.fasterxml.jackson.core/*' 'META-INF/services/com.fasterxml.jackson.core.*' module-info.class && \
+    # The root module-info.class is one bundled library's module descriptor \
+    # (logback-classic's in 9.0.0), meaningless for the uber jar; drop it. \
+    zip -d bioformats/jars/bioformats_package.jar module-info.class && \
     # Recompress; saves 2.5% or so \
     advzip -k -z bioformats/jars/bioformats_package.jar && \
     python -c $'# \n\
@@ -2869,7 +2879,7 @@ import re \n\
 path = "setup.py" \n\
 s = open(path).read() \n\
 # append bioformats jar version to version to make sure pip prefers this \n\
-s = re.sub(r"(version=\\"[^\\"]*)\\"", "\\\\1.'`getver.py bioformats`.2$'\\",\\n    python_requires=\\">=3.9\\",", s) \n\
+s = re.sub(r"(version=\\"[^\\"]*)\\"", "\\\\1.'`getver.py bioformats`.1$'\\",\\n    python_requires=\\">=3.9\\",", s) \n\
 # remove future from requires; it is not required for any python version we \
 # handle and avoids a CVE \
 s = s.replace("\\"future>=0.18.2\\",", "") \n\

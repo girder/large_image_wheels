@@ -4178,7 +4178,7 @@ open(path, "w").write(s)
 # library gets the mysqlclient.lib name GDAL's FindMySQL looks for.
 function Build-Mysql {
     if (Skip-If-Done 'mysql') { return }
-    Log '=== mysql (long)'
+    Log '=== mysql'
     $src = Fetch-Tarball "https://cdn.mysql.com/Downloads/MySQL-$(V mysql @('2'))/mysql-$(V mysql).tar.gz" `
         'mysql.tar.gz' (Join-Path $LIW_SRC 'mysql')
     Remove-Item -Recurse -Force (Join-Path $src 'mysql-test') -ErrorAction SilentlyContinue
@@ -4299,11 +4299,11 @@ function Get-Mrsid {
 # Windows deviations, all marked: no armadillo; no USER_DEFS (gcc's
 # -Werror set; the MSVC build must not turn warnings into errors); the
 # MrSID SDK is Extensis' win64 build.
-$script:GdalFromRelease = $true
+$script:GdalFromRelease = $false
 
 function Build-Gdal {
     if (Skip-If-Done 'gdal') { return }
-    Log '=== gdal (long)'
+    Log '=== gdal'
     Ensure-Swig
     $pp = $script:PatchPython
     $src = Join-Path $LIW_SRC 'gdal'
@@ -4894,7 +4894,7 @@ function Build-Boost {
 #     loaded yet when it is.
 function Build-Mapnik {
     if (Skip-If-Done 'mapnik') { return }
-    Log '=== mapnik (long)'
+    Log '=== mapnik'
     $sha = V 'mapnik-sha'
     $src = Join-Path $LIW_SRC 'mapnik'
     if (Test-Path $src) { Remove-Item -Recurse -Force $src }
@@ -5714,10 +5714,10 @@ open(path, "w").write(s)
 # python-bioformats is pure python plus the bioformats jar (a newer one
 # than pypi's): one py3-none-any wheel for every python, as on linux and
 # macos, with nothing to compile or repair.  javabridge is needed only to
-# use it, not to build it.  The jar is the release download with jackson
-# removed, as in the Dockerfile; there is no unzip/zip/advzip here, so the
-# patch python's zipfile does the guard and the rewrite (recompressing at
-# level 9 in place of advzip).
+# use it, not to build it.  The jar is the release download with the root
+# module-info.class removed, as in the Dockerfile; there is no
+# unzip/zip/advzip here, so the patch python's zipfile does the guard and
+# the rewrite (recompressing at level 9 in place of advzip).
 function Build-Bioformats {
     if (Skip-If-Done 'bioformats') { return }
     Log '=== python-bioformats'
@@ -5729,13 +5729,13 @@ function Build-Bioformats {
         "bioformats_package-$(V bioformats).jar"
     Copy-Item $jar (Join-Path $src 'bioformats\jars\bioformats_package.jar') -Force
 
-    # Remove jackson (the Dockerfile's reasoning: ome-common pins it to
-    # replace the version minio declares, nothing in the jar uses it --
-    # checked with jdeps -- and it carries a number of CVEs; the root
-    # module-info.class is jackson-annotations' module descriptor).  Fail
-    # if anything that stays mentions jackson, as a class reference or a
-    # reflection string, and fail if there is no jackson to remove (the
-    # linux zip -d fails then too).
+    # Bioformats 8 shipped jackson (pinned by ome-common, unused, with a
+    # number of CVEs) and the builds removed it; bioformats 9 no longer
+    # bundles it.  Fail if it comes back, as a class, a service, or a
+    # reflection string (the Dockerfile's guard).  The root
+    # module-info.class is one bundled library's module descriptor
+    # (logback-classic's in 9.0.0), meaningless for the uber jar; drop it,
+    # as on linux and macos.
     Invoke-Patch $src 'bioformats_jar' @'
 import os
 import re
@@ -5746,9 +5746,7 @@ path = "bioformats/jars/bioformats_package.jar"
 
 
 def removed(name):
-    return (name.startswith("com/fasterxml/") or name == "module-info.class" or
-            name.startswith("META-INF/maven/com.fasterxml.jackson.core/") or
-            name.startswith("META-INF/services/com.fasterxml.jackson.core."))
+    return name == "module-info.class"
 
 
 mention = re.compile(rb"com[./]fasterxml[./]jackson")
@@ -5756,14 +5754,13 @@ tmp = path + ".tmp"
 with zipfile.ZipFile(path) as src:
     infos = src.infolist()
     dropped = [info.filename for info in infos if removed(info.filename)]
-    if not any(name.startswith("com/fasterxml/jackson/") for name in dropped):
-        sys.exit("bioformats jar: no jackson classes to remove")
+    if not dropped:
+        sys.exit("bioformats jar: no root module-info.class to remove")
     users = [info.filename for info in infos
-             if not removed(info.filename) and
-             (info.filename.endswith(".class") or info.filename.startswith("META-INF/services/")) and
+             if (info.filename.endswith(".class") or info.filename.startswith("META-INF/services/")) and
              mention.search(src.read(info))]
     if users:
-        sys.exit("bioformats jar: jackson is still referenced by: %s" % ", ".join(users[:20]))
+        sys.exit("bioformats jar: jackson is referenced again by: %s" % ", ".join(users[:20]))
     with zipfile.ZipFile(tmp, "w") as dst:
         for info in infos:
             if not removed(info.filename):
@@ -5772,15 +5769,13 @@ with zipfile.ZipFile(tmp) as check:
     bad = check.testzip()
     if bad is not None:
         sys.exit("bioformats jar: the rewritten jar is corrupt at %s" % bad)
-    left = [name for name in check.namelist() if "fasterxml" in name]
-    if left:
-        sys.exit("bioformats jar: jackson entries remain: %s" % ", ".join(left[:20]))
 os.replace(tmp, path)
-print("bioformats jar: removed %d jackson entries; %d bytes" % (len(dropped), os.path.getsize(path)))
+print("bioformats jar: removed %d entries; %d bytes" % (len(dropped), os.path.getsize(path)))
 '@
 
     # setup.py: the bioformats jar version appended to the version so pip
-    # prefers this wheel (.2 since the jackson removal, as on linux),
+    # prefers this wheel (.1, as on linux and macos; bumped in lockstep
+    # whenever the jar content changes for a given bioformats version),
     # python_requires, and no future requirement (unused; it carries a CVE).
     $env:LIW_BF_VERSION = V bioformats
     try {
@@ -5790,7 +5785,7 @@ import re
 path = "setup.py"
 s = open(path, encoding="utf-8").read()
 s = re.sub(r'(version="[^"]*)"',
-           r'\1.' + os.environ["LIW_BF_VERSION"] + '.2"' +
+           r'\1.' + os.environ["LIW_BF_VERSION"] + '.1"' +
            ',\n    python_requires=">=3.9",', s)
 s = s.replace('"future>=0.18.2",', "")
 open(path, "w", encoding="utf-8").write(s)
@@ -5805,7 +5800,7 @@ open(path, "w", encoding="utf-8").write(s)
         (Join-Path $WheelsDir 'python_bioformats-*.whl') -Force -ErrorAction SilentlyContinue
     Run-Logged $pp @('-m', 'pip', 'wheel', '--no-deps', '--progress-bar', 'off',
         '-w', $LIW_WHEELHOUSE, $src) 'python-bioformats wheel build'
-    $expected = "python_bioformats-$(V python-bioformats).$(V bioformats).2-py3-none-any.whl"
+    $expected = "python_bioformats-$(V python-bioformats).$(V bioformats).1-py3-none-any.whl"
     $whl = Join-Path $LIW_WHEELHOUSE $expected
     if (-not (Test-Path $whl)) {
         $built = @(Get-ChildItem -Path $LIW_WHEELHOUSE -Filter 'python_bioformats-*.whl' -File |
@@ -5821,17 +5816,20 @@ open(path, "w", encoding="utf-8").write(s)
 }
 
 # python-javabridge with the JVM bundled in the wheel, as on linux and
-# macos (no Java on the machine is needed or used).  Java 8, because
-# bioformats is built for it: the JDK is Azul Zulu 8 for win_x64 at the
-# versions.txt `zulu8` pin the macos build uses (Azul publishes every
-# platform's build of a release under one version).  Its tree is
-# self-contained -- bin and jre\bin carry their own VC runtime and UCRT
-# forwarders, jre\bin\server\jvm.dll is the JVM, lib\jvm.lib is the import
-# library MSVC links against -- so, as on macos, the tree is not given to
-# the DLL bundler: _javabridge.pyd imports jvm.dll, which must stay in its
-# JRE (it locates its java home from its own path), and jutil.py's Windows
-# branch adds jre\bin\server and bin to the DLL directories before the
-# import.  Nothing else is imported from outside python and the system
+# macos (no Java on the machine is needed or used): the latest LTS Azul
+# Zulu JDK for win_x64 at the versions.txt `zulu` entry every platform
+# uses (Azul publishes every platform's build of a release under one
+# version; bioformats 9 needs Java 11+).  The whole JDK is bundled, minus
+# the jmods, sources, demos and man pages, since the wheel's users are not
+# limited to bioformats; that is about 70 MB zipped, under the 100 MB
+# github pages can serve.  The JDK's tree is self-contained --
+# bin carries its own VC runtime and UCRT forwarders, bin\server\jvm.dll
+# is the JVM, lib\jvm.lib is the import library MSVC links against -- so,
+# as on macos, the tree is not given to the DLL bundler: _javabridge.pyd
+# imports jvm.dll, which must stay in its JDK tree (it locates its java
+# home from its own path), and jutil.py's Windows branch adds bin\server
+# and bin to the DLL directories before the import.  Nothing else is
+# imported from outside python and the system
 # (asserted), so delvewheel has nothing to do and is not run.  The
 # console scripts for the JDK's tools run jvm\bin\<tool>.exe in place
 # (the tools find their DLLs beside themselves, the Windows default).
@@ -5839,44 +5837,6 @@ function Build-Javabridge {
     if (Skip-If-Done 'javabridge') { return }
     Log '=== python-javabridge'
     $pp = $script:PatchPython
-
-    # The JDK, its jars repacked by pack200 -G (debug information
-    # stripped, as on linux and macos; sequential: pack200 is not safe to
-    # run in parallel).
-    $zip = Fetch "https://cdn.azul.com/zulu/bin/zulu$(V zulu8)-win_x64.zip" `
-        "zulu$(V zulu8)-win_x64.zip"
-    $unpack = Join-Path $LIW_SRC 'zulu-jdk8'
-    if (Test-Path $unpack) { Remove-Item -Recurse -Force $unpack }
-    Expand-Zip $zip $unpack
-    $tops = @(Get-ChildItem -Path $unpack -Directory)
-    if ($tops.Count -ne 1) { Die "zulu8: expected one top directory in $zip" }
-    $jdk = $tops[0].FullName
-    foreach ($name in @('jre\bin\server\jvm.dll', 'lib\jvm.lib', 'bin\pack200.exe',
-            'bin\javac.exe', 'bin\jar.exe', 'bin\java.exe', 'include\jni.h',
-            'include\win32\jni_md.h')) {
-        if (-not (Test-Path (Join-Path $jdk $name))) { Die "zulu8: unexpected JDK layout (no $name)" }
-    }
-    # Not shipped: the sources, demos and samples (linux's
-    # java-1.8.0-openjdk-devel has none of them), the class data sharing
-    # archive (removed on linux and macos too), and sawindbg.dll, the
-    # serviceability agent's debugger -- the Windows counterpart of the
-    # libsaproc.so the linux build removes.
-    foreach ($name in @('src.zip', 'demo', 'sample', 'jre\bin\sawindbg.dll')) {
-        $path = Join-Path $jdk $name
-        if (Test-Path $path) { Remove-Item -Recurse -Force $path }
-    }
-    Get-ChildItem -Path $jdk -Recurse -Filter 'classes.jsa' -File | Remove-Item -Force
-    Log 'pack200: repacking the JDK jars'
-    $pack200 = Join-Path $jdk 'bin\pack200.exe'
-    # (Into a new file, then moved over the original: an in-place repack
-    # ends with a rename onto the existing jar, which Java's renameTo
-    # cannot do on Windows -- "Skipping unpack because move failed".)
-    foreach ($jar in (Get-ChildItem -Path $jdk -Recurse -Filter '*.jar' -File |
-            Where-Object { $_.Length -gt 10240 })) {
-        $repacked = "$($jar.FullName).repack"
-        Run-Logged $pack200 @('-G', '--repack', $repacked, $jar.FullName) "pack200 of $($jar.Name)"
-        Move-Item -Path $repacked -Destination $jar.FullName -Force
-    }
 
     $src = Git-Clone 'https://github.com/CellProfiler/python-javabridge.git' `
         "v$(V python-javabridge)" (Join-Path $LIW_SRC 'python-javabridge')
@@ -5887,6 +5847,37 @@ function Build-Javabridge {
     [System.IO.File]::WriteAllText($patch, ($text -replace "`r`n", "`n"),
         [System.Text.UTF8Encoding]::new($false))
     Run-Logged 'git' @('-C', $src, 'apply', $patch) 'git apply python-javabridge.pyx.patch'
+
+    # The JDK, less what the wheel has no use for -- the Dockerfile's
+    # recipe: the jmods (jlink input), the sources, demos, man pages and
+    # the class data sharing archives (regenerable and large).  The class
+    # library is lib\modules (a jimage, not jars) and pack200 is gone from
+    # the JDK, so there is no repack step.  The javabridge build compiles
+    # its helper jars with the bundled javac; lib\jvm.lib is the import
+    # library it links against.
+    $zip = Fetch "https://cdn.azul.com/zulu/bin/zulu$(V zulu)-win_x64.zip" `
+        "zulu$(V zulu)-win_x64.zip"
+    $unpack = Join-Path $LIW_SRC 'zulu-jdk'
+    if (Test-Path $unpack) { Remove-Item -Recurse -Force $unpack }
+    Expand-Zip $zip $unpack
+    $tops = @(Get-ChildItem -Path $unpack -Directory)
+    if ($tops.Count -ne 1) { Die "zulu: expected one top directory in $zip" }
+    $jdk = $tops[0].FullName
+    foreach ($name in @('bin\server\jvm.dll', 'lib\jvm.lib', 'lib\modules', 'bin\jli.dll',
+            'bin\javac.exe', 'bin\jar.exe', 'bin\java.exe', 'include\jni.h',
+            'include\win32\jni_md.h', 'release')) {
+        if (-not (Test-Path (Join-Path $jdk $name))) { Die "zulu: unexpected JDK layout (no $name)" }
+    }
+    foreach ($name in @('jmods', 'lib\src.zip', 'demo', 'man')) {
+        $path = Join-Path $jdk $name
+        if (Test-Path $path) { Remove-Item -Recurse -Force $path }
+    }
+    # Not shipped: the class data sharing archives (removed on linux and
+    # macos too) and sawindbg.dll, the serviceability agent's debugger --
+    # the Windows counterpart of the libsaproc.so the linux build removes.
+    $path = Join-Path $jdk 'bin\sawindbg.dll'
+    if (Test-Path $path) { Remove-Item -Force $path }
+    Get-ChildItem -Path $jdk -Recurse -Filter 'classes*.jsa' -File | Remove-Item -Force
 
     # Bundle the JVM tree.
     $jvm = Join-Path $src 'javabridge\jvm'
@@ -5942,7 +5933,6 @@ for old, new in [
     s = s.replace(old, new)
 s = re.sub(r"('Cython)[^']*", "'Cython", s)
 s = re.sub(r"('numpy)[^']*", "'numpy>=2", s)
-s = re.sub(r'(version="[^"]*)"', r'\1.1"', s)
 open(path, "w", encoding="utf-8").write(s)
 
 path = "pyproject.toml"
@@ -5951,6 +5941,16 @@ s = re.sub(r"(cython)<3", "cython", s)
 s = re.sub(r"(numpy)[^\"]*", "numpy>=2", s)
 open(path, "w", encoding="utf-8").write(s)
 '@
+    # The combined version (package version + bundled JDK version), matching
+    # the linux wheel versioning.
+    $jdkVersion = V zulu @('2', 'jdk', '.', '1')
+    Invoke-Patch $src 'javabridge_version' @"
+import re
+path = "setup.py"
+s = open(path, encoding="utf-8").read()
+s = re.sub(r'(version="[^"]*)"', r'\1.$jdkVersion"', s)
+open(path, "w", encoding="utf-8").write(s)
+"@
 
     # One wheel per python.  setup.py compiles the java classes with the
     # bundled javac (find_jdk reads JDK_HOME on Windows; the registry is
@@ -5981,13 +5981,13 @@ open(path, "w", encoding="utf-8").write(s)
     }
     $check = Join-Path $LIW_BUILD 'javabridge_check'
     foreach ($whl in $wheels) {
-        if ($whl.Name -notlike "python_javabridge-$(V python-javabridge).1-*") {
+        if ($whl.Name -notlike "python_javabridge-$(V python-javabridge).$jdkVersion-*") {
             Die "python-javabridge: unexpected wheel version: $($whl.Name)"
         }
         Assert-WheelContains $whl.FullName @(
             '^javabridge/_javabridge\..*\.pyd$',
-            '^javabridge/jvm/jre/bin/server/jvm\.dll$',
-            '^javabridge/jvm/jre/lib/rt\.jar$',
+            '^javabridge/jvm/bin/server/jvm\.dll$',
+            '^javabridge/jvm/lib/modules$',
             '^javabridge/jvm/bin/java\.exe$',
             '^javabridge/jvm/bin/jli\.dll$',
             '^javabridge/jvm/bin/__init__\.py$',

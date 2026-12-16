@@ -412,11 +412,10 @@ Packages = {
         'git': 'https://github.com/nih-at/libzip.git',
         're': r'v([0-9]+\.[0-9]+(|\.[0-9]+))$',
     },
-    # The windows build's clang-cl (openslide needs the GNU cleanup
-    # attribute, which MSVC lacks), from the LLVM release tarballs.
     'llvm': {
-        'git': 'https://github.com/llvm/llvm-project.git',
-        're': r'llvmorg-([0-9]+\.[0-9]+\.[0-9]+)$',
+        'json': 'https://api.github.com/repos/llvm/llvm-project/releases',
+        'keys': lambda data: [asset['name'] for release in data for asset in release['assets']],
+        're': r'^clang\+llvm-([0-9]+\.[0-9]+\.[0-9]+)-x86_64-pc-windows-msvc\.tar\.xz$',
     },
     'lz4': {
         'git': 'https://github.com/lz4/lz4.git',
@@ -714,12 +713,19 @@ Packages = {
         'git': 'https://github.com/facebook/zstd.git',
         're': r'v([0-9]+\.[0-9]+(|\.[0-9]+))$',
     },
-    # macos jdk
-    'zulu8': {
+    # The JDK bundled in the javabridge wheels on every platform: the latest
+    # LTS Zulu (Azul publishes every platform's build of a release under one
+    # version).  The query returns the latest build of every LTS major, so
+    # the entry with the highest java_version is picked here (the version
+    # strings don't compare as versions); the -ca-crac- builds are skipped.
+    'zulu': {
         'json': ('https://api.azul.com/metadata/v1/zulu/packages/'
-                 '?availability=true&os=macos&arch=aarch64&java_version=8'
-                 '&release_status=ga&latest=true'),
-        'keys': lambda data: [entry['name'] for entry in data],
+                 '?availability=true&os=macos&arch=aarch64&support_term=lts'
+                 '&release_status=ga&latest=true&java_package_type=jdk'
+                 '&javafx_bundled=false&archive_type=tar.gz'),
+        'keys': lambda data: [max(
+            (entry for entry in data if '-ca-jdk' in entry['name']),
+            key=lambda entry: entry['java_version'])['name']],
         're': r'zulu(.+-ca-jdk[0-9.]+)-macosx_aarch64\.tar\.gz$',
     },
 }

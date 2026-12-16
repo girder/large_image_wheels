@@ -2277,6 +2277,7 @@ build_boost() {
             --with-program_options \
             --with-url \
             --with-context \
+            --with-charconv \
             cxxflags="-std=c++14 -Wno-parentheses -Wno-deprecated-declarations -Wno-unused-variable -Wno-parentheses -Wno-maybe-uninitialized -Wno-attributes" \
             install || exit 1
     ) || die "boost build failed"
@@ -2834,7 +2835,7 @@ build_netcdf() {
 # the linux build.  This is a long build even without the server.
 build_mysql() {
     skip_if_done mysql && return 0
-    step "mysql (long)"
+    step "mysql"
     cd "$LIW_SRC"
     rm -rf mysql
     fetch "https://cdn.mysql.com/Downloads/MySQL-$(v mysql 2)/mysql-$(v mysql).tar.gz" \
@@ -3173,10 +3174,10 @@ build_libavif() {
 # picks it up (each wheel build runs in pip's isolated environment).
 build_gdal() {
     skip_if_done gdal && return 0
-    step "gdal (long)"
+    step "gdal"
     cd "$LIW_SRC"
     rm -rf gdal
-    if true; then
+    if false; then
         git clone --depth=1 --single-branch -b v"$(v gdal)" -c advice.detachedHead=false https://github.com/OSGeo/gdal.git || die "git clone failed: gdal"
     else
         git clone --depth=1000 --single-branch -c advice.detachedHead=false https://github.com/OSGeo/gdal.git gdal || die "git clone failed: gdal"
@@ -3595,7 +3596,7 @@ EOF
 #     (add_subdirectory(demo) is unconditional in mapnik's CMakeLists).
 build_mapnik() {
     skip_if_done mapnik && return 0
-    step "mapnik (long)"
+    step "mapnik"
     cd "$LIW_SRC"
     rm -rf mapnik
     local n=0
@@ -3636,6 +3637,13 @@ build_mapnik() {
         sed -i '' 's/SQLite::SQLite3/SQLite3::SQLite3/g' plugins/input/sqlite/CMakeLists.txt || exit 1
         sed -i '' 's/SQLite::SQLite3/SQLite3::SQLite3/g' plugins/input/tiles/CMakeLists.txt || exit 1
         sed -i '' 's/SQLite::SQLite3/SQLite3::SQLite3/g' utils/pgsql2sqlite/CMakeLists.txt || exit 1
+        sed -i '' 's/COMPONENTS context)$/COMPONENTS context)\
+mapnik_find_package(Boost ${BOOST_MIN_VERSION} REQUIRED COMPONENTS charconv)/' \
+            plugins/input/tiles/CMakeLists.txt || exit 1
+        sed -i '' 's/^    Boost::context$/    Boost::context\
+    Boost::charconv/' plugins/input/tiles/CMakeLists.txt || exit 1
+        grep -q 'REQUIRED COMPONENTS charconv' plugins/input/tiles/CMakeLists.txt || exit 1
+        grep -q '^    Boost::charconv$' plugins/input/tiles/CMakeLists.txt || exit 1
         rm -rf demo test
         mkdir test
         mkdir demo
@@ -3746,6 +3754,8 @@ build_mapnik() {
         die "the tiles input plugin was not linked against libboost_url"
     printf '%s\n' "$linked" | grep -q libboost_context ||
         die "the tiles input plugin was not linked against libboost_context"
+    printf '%s\n' "$linked" | grep -q libboost_charconv ||
+        die "the tiles input plugin was not linked against libboost_charconv"
     linked="$(otool -L "$LIW_PREFIX/lib/mapnik/input/postgis+pgraster.input" 2>/dev/null || true)"
     printf '%s\n' "$linked" | grep -q libpq ||
         die "the postgis+pgraster input plugin was not linked against libpq"
@@ -4056,30 +4066,29 @@ EOF
 # --------------------------------------------------------------------------
 # python-javabridge and python-bioformats.
 #
-# The linux build bundles the JVM inside python_javabridge (the wheel is
-# fully self-contained; no Java is installed on the machine) and pins Java
-# 1.8 because bioformats is built for Java 1.8 and newer JVMs may fail --
-# the same constraint applies here.  Temurin publishes no JDK 8 for macOS
-# arm64, but Azul Zulu does (Community edition; GPLv2 with the Classpath
-# exception, like OpenJDK itself), so the macos wheel keeps the pinned
-# Java 8 generation.  The darwin code paths of javabridge differ from the
-# linux ones in our favor: the _javabridge extension does NOT link libjvm
-# (mac_javabridge_utils.c dlopens it at start_vm time), so there is no
-# preload patch and delocate has nothing JVM-related to bundle.
+# Every platform bundles the JVM inside python_javabridge (the wheel is
+# fully self-contained; no Java is installed on the machine): the latest
+# LTS Azul Zulu JDK (Community edition; GPLv2 with the Classpath
+# exception, like OpenJDK itself; bioformats 9 needs Java 11+).  The whole
+# JDK is bundled, minus the jmods, sources, demos and man pages, since the
+# wheel's users are not limited to bioformats; that is about 70 MB zipped,
+# under the 100 MB github pages can serve.  The darwin code paths of
+# javabridge differ
+# from the linux ones in our favor: the _javabridge extension does NOT
+# link libjvm (mac_javabridge_utils.c dlopens it at start_vm time), so
+# there is no preload patch and delocate has nothing JVM-related to
+# bundle.
 # --------------------------------------------------------------------------
 
-# The Zulu JDK 8 (see the section comment above).  The version comes from
-# versions.txt (zulu8, a macos-only tracked entry resolved through the
-# Azul metadata API; the value is the tarball name minus the zulu prefix
-# and platform suffix, e.g. 8.98.0.107-ca-jdk8.0.512 for 8u512).  The
-# tarball unpacks to Contents/Home, whose layout is the JDK 8 one the
-# linux flow expects (jre/lib/server/libjvm.dylib, pack200 in bin).
-# Host-verified: the bundled libjvm starts in-process from the installed
-# wheel (javabridge.start_vm headless + kill_vm), the bundled bin tools
-# run as console scripts, bioformats reads pixels and OME metadata through
-# it, and every Mach-O in the JDK tree links only /usr or /System
-# libraries with only @loader_path-relative RPATHs.
-LIW_ZULU8_VERSION="$(v zulu8)"
+# The Zulu JDK (see the section comment above).  The version comes from
+# versions.txt (zulu, resolved through the Azul metadata API; the value is
+# the archive name minus the zulu prefix and platform suffix, e.g.
+# 25.38.201-ca-jdk25.0.5.1).  The tarball unpacks to Contents/Home with
+# the Java 9+ layout (lib/server/libjvm.dylib, the class library in
+# lib/modules, no jre subdirectory and no pack200).
+LIW_ZULU_VERSION="$(v zulu)"
+# The JDK version alone (e.g. 25.0.5.1), the wheel's version suffix.
+LIW_JDK_VERSION="$(v zulu 2 jdk . 1)"
 
 # Rewrite every member of each zip with a fixed timestamp: the macos
 # replacement for the linux build's strip-nondeterminism -t zip (a Debian
@@ -4124,27 +4133,6 @@ build_javabridge() {
     local pp="$LIW_PATCH_PYBIN"
     ensure_zip_normalizer
 
-    # Unpack the pinned Zulu JDK 8 and repack its jars before they are
-    # copied into the wheel (the linux flow: pack200 -G --repack strips the
-    # debug info and shrinks the jars; pack200 is thread-dangerous, so this
-    # is sequential like the Dockerfile's).  The timestamp normalizer then
-    # makes the jars deterministic (the strip-nondeterminism step).
-    cd "$LIW_SRC"
-    rm -rf zulu-jdk8
-    fetch "https://cdn.azul.com/zulu/bin/zulu${LIW_ZULU8_VERSION}-macosx_aarch64.tar.gz" \
-        zulu-jdk8.tar.gz
-    mkdir zulu-jdk8
-    tar -zxf zulu-jdk8.tar.gz -C zulu-jdk8 --strip-components 1
-    local jdk="$LIW_SRC/zulu-jdk8/Contents/Home"
-    [ -e "$jdk/jre/lib/server/libjvm.dylib" ] ||
-        die "unexpected Zulu JDK 8 layout (no jre/lib/server/libjvm.dylib)"
-    [ -x "$jdk/bin/pack200" ] ||
-        die "the bundled JDK has no pack200 (pack200 only exists in Java 8)"
-    step "pack200: repacking the JDK jars"
-    find "$jdk" -name '*.jar' -size +10240c \
-        -exec "$jdk/bin/pack200" -G --repack {} \;
-    find "$jdk" -name '*.jar' -exec "$pp" "$LIW_PATCHES/normalize_zips.py" {} +
-
     cd "$LIW_SRC"
     rm -rf javabridge
     git_retry https://github.com/CellProfiler/python-javabridge.git \
@@ -4157,19 +4145,38 @@ build_javabridge() {
     # Exceptions in Java callbacks crash some JVMs when describe() runs.
     sed -i '' 's/env.exception_describe()/pass/g' javabridge/jutil.py
 
+    # Unpack the Zulu JDK and drop what the wheel has no use for, the
+    # Dockerfile's recipe: the jmods (jlink input), the sources, demos, man
+    # pages and the class data sharing archives (regenerable and large).
+    # The class library is lib/modules (a jimage, not jars) and pack200 is
+    # gone from the JDK, so there is no repack step; the timestamp
+    # normalizer makes the few remaining jars deterministic (the
+    # strip-nondeterminism step).
+    cd "$LIW_SRC"
+    rm -rf zulu-jdk
+    fetch "https://cdn.azul.com/zulu/bin/zulu${LIW_ZULU_VERSION}-macosx_aarch64.tar.gz" \
+        zulu-jdk.tar.gz
+    mkdir zulu-jdk
+    tar -zxf zulu-jdk.tar.gz -C zulu-jdk --strip-components 1
+    local jdk="$LIW_SRC/zulu-jdk/Contents/Home"
+    [ -e "$jdk/lib/server/libjvm.dylib" ] ||
+        die "unexpected Zulu JDK layout (no lib/server/libjvm.dylib)"
+    [ -e "$jdk/lib/modules" ] && [ -x "$jdk/bin/javac" ] && [ -e "$jdk/include/jni.h" ] ||
+        die "unexpected Zulu JDK layout (no lib/modules, bin/javac or include/jni.h)"
+    rm -rf "$jdk/jmods" "$jdk/lib/src.zip" "$jdk/demo" "$jdk/man" "$jdk"/lib/server/classes*.jsa
+    find "$jdk" -name '*.jar' -exec "$pp" "$LIW_PATCHES/normalize_zips.py" {} +
+
     # Bundle the JVM tree, like the linux build does.
+    cd "$LIW_SRC/javabridge"
     mkdir javabridge/jvm
     cp -r -L "$jdk/." javabridge/jvm/.
-    find javabridge -name classes.jsa -delete
-    # libsaproc is only used for debugging (the linux build removes the
-    # .so; the Zulu arm64 tree does not ship one, but a future vendor build
-    # might).
-    rm -f javabridge/jvm/jre/lib/libsaproc.dylib
+    # libsaproc is only used for debugging (the linux build removes the .so)
+    rm -f javabridge/jvm/lib/libsaproc.dylib
 
     # The macos patches: locate.py prefers the bundled jvm tree (the linux
     # patch does the same inside its linux branch, which never runs on
     # darwin); setup.py gains the jvm package data, console scripts for the
-    # bundled binaries, the .1 version suffix, and the cython/numpy
+    # bundled binaries, the JDK version suffix, and the cython/numpy
     # modernization; pyproject.toml gets the same modernization.  No
     # __init__.py patch: the block it guards is linux-only and is skipped
     # on darwin.  No jutil preload patch: the mac extension dlopens libjvm
@@ -4177,6 +4184,7 @@ build_javabridge() {
     cat >"$LIW_PATCHES/javabridge_patches.py" <<'EOF'
 import os
 import re
+import sys
 
 # locate.py: prefer the bundled jvm tree, whichever platform we are on.
 path = "javabridge/locate.py"
@@ -4191,7 +4199,8 @@ s = s.replace('''def find_javahome():
 open(path, "w").write(s)
 
 # setup.py: bundle the jvm tree, expose its binaries as console scripts,
-# bump the version (linux parity: +.1), and modernize cython/numpy.
+# append the JDK version (argv[1]) to the version, and modernize
+# cython/numpy.
 path = "setup.py"
 s = open(path).read()
 s = s.replace("packages=['javabridge', 'javabridge.tests'],",
@@ -4201,7 +4210,7 @@ s = s.replace("entry_points={'nose.plugins.0.10': [",
               'nose.plugins.0.10': [""")
 s = s.replace("""package_data={"javabridge": [""",
               """package_data={"javabridge": ['jvm/*', 'jvm/*/*', 'jvm/*/*/*', 'jvm/*/*/*/*', 'jvm/*/*/*/*/*',""")
-s = re.sub(r'(version="[^"]*)"', r'\1.1"', s)
+s = re.sub(r'(version="[^"]*)"', r'\1.' + sys.argv[1] + '"', s)
 s = re.sub(r"('Cython)[^']*'", "'Cython'", s)
 s = re.sub(r"('numpy)[^']*'", "'numpy>=2'", s)
 s = s.replace("extra_link_args=extra_link_args",
@@ -4228,7 +4237,7 @@ def program():
 open(path, "w").write(s)
 print("javabridge patches applied")
 EOF
-    "$pp" "$LIW_PATCHES/javabridge_patches.py" || die "the javabridge patches failed"
+    "$pp" "$LIW_PATCHES/javabridge_patches.py" "$LIW_JDK_VERSION" || die "the javabridge patches failed"
 
     # Build one wheel per python.  setup.py compiles the java classes with
     # javac during every wheel build (build_java), so the bundled JDK's bin
@@ -4277,8 +4286,10 @@ EOF
         *) die "unexpected python_javabridge wheel name: $whl" ;;
         esac
         contents="$(unzip -l "$whl")"
-        printf '%s\n' "$contents" | grep -q 'javabridge/jvm/jre/lib/server/libjvm.dylib' ||
-            die "$whl does not bundle the JVM (jre/lib/server/libjvm.dylib)"
+        printf '%s\n' "$contents" | grep -q 'javabridge/jvm/lib/server/libjvm.dylib' ||
+            die "$whl does not bundle the JVM (lib/server/libjvm.dylib)"
+        printf '%s\n' "$contents" | grep -q 'javabridge/jvm/lib/modules' ||
+            die "$whl does not bundle the class library (lib/modules)"
         printf '%s\n' "$contents" | grep -q 'javabridge/jvm/bin/__init__.py' ||
             die "$whl does not bundle the jvm bin wrapper"
         printf '%s\n' "$contents" | grep -q 'javabridge/jars/rhino-1.7R4.jar' ||
@@ -4311,41 +4322,36 @@ build_bioformats() {
     # advancecomp is not built for the macos prefix, so the recompression
     # is skipped -- the jar ships as downloaded.
 
-    # Remove jackson from the jar.  ome-common pins it to replace the version
-    # minio declares, but nothing in the jar uses it (checked with jdeps on
-    # the linux side), and it carries a number of CVEs.  The root
-    # module-info.class is jackson-annotations' module descriptor.  Fail if
-    # anything else mentions jackson (either as a class reference or a
-    # reflection string).  Same treatment as the linux Dockerfile.
+    # Bioformats 8 shipped jackson (pinned by ome-common, unused, with a
+    # number of CVEs) and the builds removed it; bioformats 9 no longer
+    # bundles it.  Fail if it comes back, as a class, a service, or a
+    # reflection string.  Same treatment as the linux Dockerfile.
     rm -rf /tmp/bfjar
     mkdir -p /tmp/bfjar
     unzip -q bioformats/jars/bioformats_package.jar '*.class' 'META-INF/services/*' \
         -d /tmp/bfjar || die "could not unpack the bioformats jar for the jackson check"
-    rm -rf /tmp/bfjar/com/fasterxml /tmp/bfjar/module-info.class \
-        /tmp/bfjar/META-INF/services/com.fasterxml.jackson.core.*
     if [ -n "$(grep -rlaE 'com[./]fasterxml[./]jackson' /tmp/bfjar || true)" ]; then
-        die "the bioformats jar still references jackson; revisit the removal"
+        die "the bioformats jar references jackson again; revisit the removal"
     fi
     rm -rf /tmp/bfjar
-    zip -q -d bioformats/jars/bioformats_package.jar 'com/fasterxml/*' \
-        'META-INF/maven/com.fasterxml.jackson.core/*' \
-        'META-INF/services/com.fasterxml.jackson.core.*' module-info.class ||
-        die "could not remove jackson from the bioformats jar"
+    # The root module-info.class is one bundled library's module descriptor
+    # (logback-classic's in 9.0.0), meaningless for the uber jar; drop it.
+    zip -q -d bioformats/jars/bioformats_package.jar module-info.class ||
+        die "could not remove module-info.class from the bioformats jar"
 
     # Patch setup.py: append the bioformats jar version to the version so
     # pip prefers this wheel over pypi's (linux parity), declare
     # python_requires, and drop the unused future requirement (CVE).
     # The suffix is bumped in lockstep with the linux build whenever the jar
-    # content changes (the linux build went to .2 when it started removing
-    # jackson), so both platforms' py3-none-any wheels stay identical and
-    # distinct from pypi's.
+    # content changes for a given bioformats version, so all platforms'
+    # py3-none-any wheels stay identical and distinct from pypi's.
     cat >"$LIW_PATCHES/bioformats_setup.py" <<'EOF'
 import re
 path = "setup.py"
 s = open(path).read()
 # append bioformats jar version to version to make sure pip prefers this
 s = re.sub(r'(version="[^"]*)"',
-           r'\1.' + __import__("os").environ["LIW_BF_VERSION"] + '.2"' +
+           r'\1.' + __import__("os").environ["LIW_BF_VERSION"] + '.1"' +
            ',\n    python_requires=">=3.9",', s)
 # remove future from requires; it is not required for any python version we
 # handle and avoids a CVE
@@ -4380,7 +4386,7 @@ EOF
         *) die "unexpected python_bioformats wheel name: $whl" ;;
         esac
         case "$(basename "$whl")" in
-        python_bioformats-"$(v python-bioformats)"."$(v bioformats)".2-*) ;;
+        python_bioformats-"$(v python-bioformats)"."$(v bioformats)".1-*) ;;
         *) die "python_bioformats wheel version does not carry the jar-version suffix: $whl" ;;
         esac
         contents="$(unzip -l "$whl")"

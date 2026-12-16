@@ -621,11 +621,14 @@ exercised in dev mode inside the agent sandbox before every host run:
   host (build and install only; 2026-11-02).
 - **python_javabridge builds and passes every dev-mode check for python
   3.13 (2026-11-02; `Build-Javabridge`)**, with python_bioformats now
-  tested through it: the Azul Zulu 8 win_x64 JDK at the macos build's
-  `zulu8` pin, bundled in `javabridge/jvm` like linux and macos (see the
+  tested through it: the Azul Zulu win_x64 JDK at the `zulu` pin every
+  platform uses (Zulu 8 at the time; the latest LTS, 25, since
+  2026-12-29), bundled in `javabridge/jvm` like linux and macos (see the
   hard-won entry), one wheel per python.  `check_wheels.py` checks that
-  the bundled tree is the one resolved and the `jvm.dll` loaded,
-  `java.home`/`java.version` from inside the started VM, and, with
+  the wheel's version ends in the bundled tree's `release` file
+  `JAVA_VERSION`, that the bundled tree is the one resolved and the
+  `jvm.dll` loaded, `java.home`/`java.version` from inside the started
+  VM (against that `release` file, not a pinned number), and, with
   bioformats installed, the jar's version, the absence of jackson and a
   pixel read through the VM; `java` runs as a console script and by path
   with a bare PATH.  The shared suite's javabridge sections pass
@@ -1404,37 +1407,40 @@ Known gaps, in rough order:
   `check_wheels.py`'s import audit includes `.input` files.  mapnik's
   tools exit 1 after printing `--version`, on every platform.
 - **javabridge and the bundled JVM** (`Build-Javabridge`).  The JDK is
-  Azul Zulu 8 (Java 8 because bioformats is built for it; Azul publishes
-  every platform's build of a release under one version, so the
-  macos-tracked `zulu8` pin serves both).  Its Windows tree is
-  self-contained: `bin` and `jre\bin` carry their own VC runtime and
-  UCRT forwarders, `jre\bin\server\jvm.dll` is the JVM, `lib\jvm.lib`
-  the import library setup.py links against (it finds the JDK through
-  `JDK_HOME` on Windows, the registry otherwise).  `_javabridge.pyd`
-  imports `jvm.dll`, which must stay inside its JRE (it locates its java
-  home from its own path), so the tree is not given to delvewheel -- as
-  macos excludes it from delocate -- and, since nothing else is imported
-  from outside python and the system (asserted on the import tables),
-  delvewheel is not run at all.  macos's `find_javahome` patch makes
-  javabridge prefer the bundled tree, and jutil.py's own Windows branch
-  then adds `jre\bin\server` and `bin` to the DLL directories before
-  importing the extension; the linux-only patches (libjvm preload, the
-  `java` argv guard) are not applied.  The JDK's `.exe` tools are the
-  console scripts (named without `.exe`), run in place by the usual
-  wrapper; they find their DLLs beside themselves.  `check_wheels.py`'s
-  import audit lets the JRE's DLLs resolve from `jvm\bin`, `jre\bin` and
-  `jre\bin\server`, which is how the launcher and jutil.py set up the
-  search.  Not shipped, compared with Zulu's zip: `src.zip`, `demo`,
-  `sample` (linux's `java-1.8.0-openjdk-devel` has none of them),
-  `classes.jsa` (removed on linux and macos too) and `sawindbg.dll` (the
-  serviceability agent's debugger, the counterpart of the `libsaproc.so`
-  linux removes).  `pack200 --repack` in place fails on Windows ("Skipping
-  unpack because move failed": its final rename onto the existing jar is
-  something Java's `renameTo` cannot do there); the jars are repacked
-  into a new file that replaces the original.  The jars are not
-  timestamp-normalized (the reproducibility gap above).  python-javabridge
-  requires nothing at build time but the JDK, Cython and numpy, which
-  pip's build isolation fetches.
+  the latest LTS Azul Zulu at the `zulu` pin every platform uses (Azul
+  publishes every platform's build of a release under one version);
+  bioformats 9 needs Java 11+.  The wheel's version is the package
+  version with the JDK version appended, as on linux.  The JDK's Windows
+  tree is self-contained: `bin` carries its own VC runtime and UCRT
+  forwarders, `bin\server\jvm.dll` is the JVM, `lib\modules` (a jimage,
+  not jars) the class library, `lib\jvm.lib` the import library setup.py
+  links against (it finds the JDK through `JDK_HOME` on Windows, the
+  registry otherwise).  `_javabridge.pyd` imports `jvm.dll`, which must
+  stay inside its JDK tree (it locates its java home from its own path),
+  so the tree is not given to delvewheel -- as macos excludes it from
+  delocate -- and, since nothing else is imported from outside python
+  and the system (asserted on the import tables), delvewheel is not run
+  at all.  macos's `find_javahome` patch makes javabridge prefer the
+  bundled tree, and jutil.py's own Windows branch then adds `bin\server`
+  and `bin` to the DLL directories before importing the extension; the
+  linux-only patches (libjvm preload, the `java` argv guard) are not
+  applied.  The JDK's `.exe` tools are the console scripts (named
+  without `.exe`), run in place by the usual wrapper; they find their
+  DLLs beside themselves.  `check_wheels.py`'s import audit lets the
+  JDK's DLLs resolve from `jvm\bin` and `jvm\bin\server`, which is how
+  the launcher and jutil.py set up the search; with no `jre` subtree,
+  `java.home` is the bundled tree itself, not a directory under it, and
+  the expected version comes from the tree's `release` file rather than
+  a number pinned in the checker (the Java 8 to 25 update of 2026-12-29
+  failed only on those pins: 17 checks per python, every one a stale
+  `jre` path or `1.8.` string).  Not shipped, compared with Zulu's zip:
+  `jmods` (jlink input), `lib\src.zip`, `demo`, `man`, the `classes*.jsa`
+  class data sharing archives (removed on linux and macos too) and
+  `sawindbg.dll` (the serviceability agent's debugger, the counterpart
+  of the `libsaproc.so` linux removes).  There is no pack200 in Java 14+
+  and no jars to repack.  python-javabridge requires nothing at build
+  time but the JDK, Cython and numpy, which pip's build isolation
+  fetches.
 - **The pylibmc tree** (`Build-Cyrus-Sasl` through `Build-Pylibmc`).
   cyrus-sasl's maintained Windows build is MSBuild projects
   (`win32\*.vcxproj`) and its nmake files are, by its own README, stale;

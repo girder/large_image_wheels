@@ -40,6 +40,7 @@ PROJECTS = {
     'awt_xawt': 'zulu8 JVM',
     'blas': 'lapack',
     'blkid': 'util-linux',
+    'boost_charconv': 'boost',
     'boost_container': 'boost',
     'boost_context': 'boost',
     'boost_json': 'boost',
