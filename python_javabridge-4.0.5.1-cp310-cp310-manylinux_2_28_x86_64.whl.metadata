@@ -10,7 +10,7 @@ Classifier: Programming Language :: Java
 Classifier: Programming Language :: Python :: 2
 Classifier: Programming Language :: Python :: 3
 License-File: LICENSE
-Requires-Dist: numpy
+Requires-Dist: numpy>=2
 Dynamic: classifier
 Dynamic: description
 Dynamic: home-page
